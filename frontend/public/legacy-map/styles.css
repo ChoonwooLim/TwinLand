@@ -1,3 +1,13 @@
+body:not(.mode-3d) .globe-options, body.mode-3d .basemap-toggle, body.mode-3d #legend-toggle,
+body.google-imagery #cesium-source-credit { display: none !important; }
+#parcel-list { display: flex; flex-direction: column; }
+#parcel-list > .parcel-item { flex-shrink: 0; }
+#cesium-container .cesium-viewer-bottom { background: rgba(0,0,0,.45); color: white; }
+@media(max-width:800px) {
+  #cesium-container #cesium-source-credit { top: 5px; bottom: auto !important; right: 5px !important; max-width: 68vw; font-size: 9px !important; pointer-events:none !important; }
+}
+html[data-theme="apart"] .globe-options [aria-pressed="true"] { color:#fff7eb; background:#382316; }
+.globe-options [aria-pressed="true"] { background:#205943; color:white; }
 /* ==================== 다크 팔레트 + 실제 이미지 배경 ==================== */
 :root {
   --bg-image: url('https://images.unsplash.com/photo-1470770841072-f978cf4d019e?w=2400&q=80&auto=format&fit=crop');
@@ -713,7 +723,7 @@ main {
 }
 #cesium-container.active { display: block; }
 
-.cesium-viewer-bottom { display: none !important; }
+.cesium-viewer-bottom { display: block !important; max-width: calc(100% - 16px); z-index: 4; }
 
 /* ==================== 2D/3D toggle ==================== */
 .view-toggle {

@@ -8,17 +8,37 @@
   <meta http-equiv="Expires" content="0" />
   <title>TwinLand — 필지 경계 지도</title>
 
-  <!-- Leaflet (2D) -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <!-- Leaflet (2D, local vendor) -->
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <script src="vendor/leaflet/leaflet.js"></script>
 
-  <!-- Cesium (3D) — lazy loaded in cesium-app.js 로도 가능하나 간단히 상단 로딩 -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.118/Build/Cesium/Widgets/widgets.css" />
-  <script src="https://cdn.jsdelivr.net/npm/cesium@1.118/Build/Cesium/Cesium.js"></script>
-
+  <!-- Cesium (3D) — lazy loaded on demand via window.ensureMapCesium() -->
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="map-shell.css" />
+  <link rel="stylesheet" href="street-view.css" />
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var theme = (params.get('theme') || '').trim().toLowerCase();
+      var lang = (params.get('lang') || '').trim().toLowerCase();
+      var site = (params.get('site') || '').trim().toLowerCase();
+      var html = document.documentElement;
+      var normLang = lang === 'en' ? 'en' : 'ko';
+      html.setAttribute('lang', normLang);
+      html.setAttribute('data-lang', normLang);
+      html.setAttribute('data-site', site === 'hanam' ? 'hanam' : 'yeoju');
+      if (theme === 'apart') {
+        html.setAttribute('data-theme', 'apart');
+        var apartCss = document.createElement('link');
+        apartCss.rel = 'stylesheet';
+        apartCss.href = 'apart.css';
+        apartCss.setAttribute('data-apart-theme', '1');
+        apartCss.onerror = function () { console.warn('[map-shell] apart.css 로드 실패'); };
+        document.head.appendChild(apartCss);
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="toolbars.css" />
 </head>
 <body>
   <!-- 토지 상세 정보 모달 -->
@@ -138,9 +158,12 @@
   </div>
 
   <!-- VWorld API 키 설정 모달 -->
-  <div id="key-modal" class="modal hidden">
+  <div id="key-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="key-modal-title">
     <div class="modal-content">
-      <h2>VWorld API 키 필요</h2>
+      <div class="key-modal-header">
+        <h2 id="key-modal-title">VWorld API 키 필요</h2>
+        <button id="key-close" class="editor-close-btn" type="button" aria-label="닫기" title="닫기">✕</button>
+      </div>
       <p>
         지적(필지) 경계선을 불러오기 위해 국토교통부 <strong>VWorld</strong> API 키가 필요합니다.<br/>
         무료 발급 (1분 소요):
@@ -173,11 +196,11 @@
         <button id="mode-3d" class="mode-btn">3D</button>
       </div>
       <div class="basemap-toggle" title="베이스 지도 전환">
-        <button class="basemap-btn active" data-basemap="satellite" title="VWorld 위성 + 지번 라벨">🛰️ 위성</button>
-        <button class="basemap-btn" data-basemap="esri" title="Esri World Imagery (고해상도)">🌍 Esri</button>
-        <button class="basemap-btn" data-basemap="base" title="VWorld 일반지도">🗺️ 일반</button>
-        <button class="basemap-btn" data-basemap="terrain" title="Esri World Topo (지형)">⛰️ 지형</button>
-        <button class="basemap-btn" data-basemap="osm" title="OpenStreetMap">📍 OSM</button>
+        <button class="basemap-btn active" data-basemap="satellite" title="VWorld 위성 + 지번 라벨">지번</button>
+        <button class="basemap-btn" data-basemap="esri" title="Esri World Imagery (고해상도)">위성사진</button>
+        <button class="basemap-btn" data-basemap="base" title="VWorld 일반지도">일반</button>
+        <button class="basemap-btn" data-basemap="terrain" title="Esri World Topo (지형)">지형</button>
+        <button class="basemap-btn" data-basemap="osm" title="OpenStreetMap">도로 지도</button>
       </div>
       <div class="progress" id="progress">
         <span id="progress-text">대기 중...</span>
@@ -403,6 +426,7 @@
 
     <div id="map"></div>
     <div id="cesium-container"></div>
+    <div id="map-shell-overlay" class="map-shell-overlay" aria-live="polite"></div>
   </main>
 
   <!-- 범례 토글 버튼 (지도 위 떠있는 작은 버튼) -->
@@ -426,10 +450,17 @@
     <div class="legend-item legend-adj" data-type="military" hidden><span class="legend-color" data-type="military"></span> 군유지</div>
   </div>
 
-  <script src="/api/vworld/config.js" onerror="console.warn('/api/vworld/config.js 없음 — 모달로 키 입력')"></script>
+  <script src="/api/vworld/config.js" onerror="console.warn('/api/vworld/config.js 없음 — 대체 지도 또는 키 입력 사용')"></script>
   <script src="parcels.js"></script>
+  <script>
+    if (document.documentElement.dataset.theme === 'apart') {
+      window.CATEGORY_COLORS['임야'] = '#f6ba68';
+    }
+  </script>
   <script src="projects.js"></script>
   <script src="newproject.js"></script>
+  <script src="parcel-snapshot.js" onerror="console.warn('[map-shell] parcel-snapshot.js 없음 — 기본 동작 유지')"></script>
+  <script src="map-shell.js"></script>
   <script src="app.js"></script>
   <script src="cesium-app.js"></script>
   <script src="editor.js"></script>
@@ -437,5 +468,18 @@
   <script src="map-popup.js"></script>
   <script src="vworld-buildings.js"></script>
   <script src="virtual-building.js"></script>
+  <script src="map-controls.js"></script>
+  <script src="street-view.js"></script>
+  <script>
+    (function () {
+      if (document.documentElement.getAttribute('data-theme') !== 'apart') return;
+      var apartScript = document.createElement('script');
+      apartScript.src = 'apart-theme.js';
+      apartScript.async = false;
+      apartScript.setAttribute('data-apart-theme', '1');
+      apartScript.onerror = function () { console.warn('[map-shell] apart-theme.js 로드 실패'); };
+      document.body.appendChild(apartScript);
+    })();
+  </script>
 </body>
 </html>

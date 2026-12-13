@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     # 이 값으로 domain 파라미터를 덮어써야 INCORRECT_KEY 를 피할 수 있다.
     vworld_registered_domain: str = "twinland.twinverse.org"
     cesium_ion_token: str = ""
+    # Optional browser-only Maps JS key restricted to the TwinLand map origin.
+    twinland_street_key: str = ""
 
     # === 산림청 SHP 적재 설정 ===
     # 전국 SHP 원본이 풀려 있는 디렉토리 (Orbitron/로컬 공통 경로로 맞추기 권장).

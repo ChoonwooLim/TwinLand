@@ -1,0 +1,1068 @@
+/* ==========================================================================
+   TwinLand Legacy Map — Responsive Toolbar & Status Bar Finish
+   Loaded LAST across all modes (standalone dark sage & ?theme=apart).
+   Supports 320, 390, 768, 1024, 1280, 1390, 1460, 1920 viewports with:
+   - Zero horizontal document overflow, minimal map coverage
+   - No clipped or character-wrapped toolbar buttons
+   - Calm 1–2 line status bar with inline retry (no full-width button)
+   - 3D mode hides .basemap-toggle and reveals .globe-options
+   - Preserves Leaflet attribution & Cesium credits unobstructed
+   ========================================================================== */
+
+/* ==================== 1. Document & Header Foundation ==================== */
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+body > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  min-height: 54px;
+  padding: 8px 16px;
+  overflow-x: clip;
+  flex-shrink: 0;
+}
+
+body > header .header-left {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  flex: 1 1 210px;
+  min-width: 0;
+}
+
+body > header .title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+body > header h1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+body > header #project-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body > header h1 .project-suffix {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 12px;
+  margin-left: 2px;
+}
+
+body > header .subtitle {
+  margin-top: 0;
+  max-width: 100%;
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+body > header .landinfo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* ==================== 2. Header Right Toolbar & Grouping ==================== */
+body > header .header-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* Prevent segmented controls from shrinking and clipping trailing items */
+body > header .view-toggle,
+body > header .basemap-toggle {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+body > header .view-toggle .mode-btn,
+body > header .basemap-toggle .basemap-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 30px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+body > header .view-toggle .mode-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+body > header .view-toggle .sv-toggle-btn {
+  gap: 4px;
+  padding: 5px 10px;
+}
+
+body > header .basemap-toggle .basemap-btn {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+body > header .basemap-toggle .basemap-btn:disabled,
+body > header .basemap-toggle .basemap-btn.vworld-disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Unified compact standalone action buttons (prevents wrapping on #open-newproject) */
+body > header #open-newproject,
+body > header #open-projects,
+body > header #open-editor,
+body > header #reset-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  min-height: 30px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+body > header #open-newproject {
+  border: 1px solid var(--border-medium);
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+body > header #reset-key {
+  min-width: 30px;
+  padding: 5px 8px;
+}
+
+body > header #open-projects {
+  min-width: 0;
+}
+
+body > header #active-project-label {
+  display: inline-block;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* Accessible keyboard focus across standalone header controls */
+body > header button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+body > header .view-toggle button:focus-visible,
+body > header .basemap-toggle button:focus-visible,
+body > header .globe-options button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* ==================== 3. 3D Mode: Hide Basemap & Show .globe-options ==================== */
+.globe-options {
+  display: none;
+}
+
+body.mode-3d header .basemap-toggle {
+  display: none !important;
+}
+
+body.mode-3d header .globe-options {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  max-width: 100%;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+body.mode-3d header .globe-options button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-height: 30px;
+  padding: 5px 10px;
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--border-soft);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+body.mode-3d header .globe-options button:last-child {
+  border-right: none;
+}
+
+body.mode-3d header .globe-options button:hover:not(:disabled):not(.active):not([aria-pressed="true"]) {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+body.mode-3d header .globe-options button.active,
+body.mode-3d header .globe-options button[aria-pressed="true"] {
+  background: linear-gradient(180deg, var(--accent-dim), rgba(30, 70, 55, 0.92));
+  color: #eaffef;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(76, 201, 158, 0.42);
+}
+
+body.mode-3d header .globe-options button:disabled,
+body.mode-3d header .globe-options button[aria-disabled="true"] {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Apart editorial styling for .globe-options */
+html[data-theme="apart"] body.mode-3d header .globe-options {
+  background: var(--apart-cream);
+  border: 1px solid var(--apart-border);
+  border-radius: 4px;
+}
+
+html[data-theme="apart"] body.mode-3d header .globe-options button {
+  border-right: 1px solid var(--apart-border-soft);
+  color: var(--apart-espresso-soft);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+html[data-theme="apart"] body.mode-3d header .globe-options button:last-child {
+  border-right: none;
+}
+
+html[data-theme="apart"] body.mode-3d header .globe-options button:hover:not(:disabled):not(.active):not([aria-pressed="true"]) {
+  background: var(--apart-cream-hover);
+  color: var(--apart-espresso);
+}
+
+html[data-theme="apart"] body.mode-3d header .globe-options button.active,
+html[data-theme="apart"] body.mode-3d header .globe-options button[aria-pressed="true"] {
+  background: var(--apart-walnut);
+  color: var(--apart-ivory);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--apart-gold);
+}
+
+/* ==================== 4. Status Bar (#progress) & Inline Retry ==================== */
+html:not([data-site="hanam"]) header #progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  row-gap: 3px;
+  column-gap: 0;
+  flex: 0 1 232px;
+  min-width: 186px;
+  max-width: 264px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-soft);
+}
+
+html:not([data-site="hanam"]) header #progress:has(#progress-retry-btn:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+}
+
+html:not([data-site="hanam"]) header #progress.progress-degraded {
+  background: rgba(230, 162, 60, 0.08);
+  border-color: rgba(230, 162, 60, 0.34);
+}
+
+html:not([data-site="hanam"]) header #progress.progress-error {
+  background: rgba(239, 107, 107, 0.09);
+  border-color: rgba(239, 107, 107, 0.38);
+}
+
+header #progress-text {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  font-size: 11px;
+  line-height: 1.28;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Override app.js inline style.cssText so retry stays calm, compact, and inline */
+header #progress-retry-btn {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto !important;
+  flex-shrink: 0;
+  margin: 0 !important;
+  padding: 2px 7px !important;
+  min-height: 20px;
+  border-radius: 4px !important;
+  border: 1px solid rgba(234, 245, 238, 0.24) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: var(--text-primary) !important;
+  font-family: inherit;
+  font-size: 10.5px !important;
+  font-weight: 600;
+  line-height: 1.25 !important;
+  white-space: nowrap !important;
+  vertical-align: middle;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+header #progress-retry-btn[hidden] {
+  display: none !important;
+}
+
+header #progress-retry-btn:hover:not(:disabled) {
+  background: rgba(76, 201, 158, 0.2) !important;
+  border-color: var(--accent) !important;
+}
+
+header #progress-retry-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+header #progress .progress-bar {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  width: 100%;
+  height: 3px;
+  margin-top: 0;
+}
+
+/* ==================== 5. Apart Theme Alignment ==================== */
+html[data-theme="apart"] body > header {
+  padding: 7px 14px;
+  gap: 10px;
+  min-height: 52px;
+}
+
+html[data-theme="apart"] body > header h1 {
+  font-size: 15px;
+}
+
+html[data-theme="apart"] body > header .subtitle {
+  max-width: 100%;
+  font-size: 11px;
+}
+
+html[data-theme="apart"] body > header .header-right {
+  gap: 6px;
+}
+
+html[data-theme="apart"] body > header #open-newproject,
+html[data-theme="apart"] body > header #open-projects,
+html[data-theme="apart"] body > header #open-editor,
+html[data-theme="apart"] body > header #reset-key {
+  border-radius: 4px;
+}
+
+html[data-theme="apart"] body > header #active-project-label {
+  max-width: 112px;
+}
+
+html[data-theme="apart"]:not([data-site="hanam"]) header #progress {
+  border-radius: 4px;
+  background: var(--apart-cream);
+  border: 1px solid var(--apart-border-soft);
+}
+
+html[data-theme="apart"]:not([data-site="hanam"]) header #progress.progress-degraded {
+  background: var(--apart-warn-bg);
+  border-color: rgba(165, 102, 50, 0.34);
+}
+
+html[data-theme="apart"]:not([data-site="hanam"]) header #progress.progress-error {
+  background: var(--apart-danger-bg);
+  border-color: var(--apart-danger-border);
+}
+
+html[data-theme="apart"] header #progress-text {
+  font-size: 10.5px;
+  line-height: 1.28;
+  color: var(--apart-espresso-soft);
+}
+
+html[data-theme="apart"] header #progress-retry-btn {
+  border-radius: 3px !important;
+  border: 1px solid var(--apart-border) !important;
+  background: var(--apart-ivory-pure) !important;
+  color: var(--apart-espresso) !important;
+}
+
+html[data-theme="apart"] header #progress-retry-btn:hover:not(:disabled) {
+  background: var(--apart-walnut) !important;
+  border-color: var(--apart-walnut) !important;
+  color: var(--apart-ivory) !important;
+}
+
+html[data-theme="apart"] body > header button:focus-visible {
+  outline-color: var(--apart-bronze);
+}
+
+/* ==================== 6. Responsive: Wide Desktop (>= 1640px, incl. 1920) ==================== */
+@media (min-width: 1640px) {
+  body > header #active-project-label,
+  html[data-theme="apart"] body > header #active-project-label {
+    max-width: 148px;
+  }
+
+  html:not([data-site="hanam"]) header #progress {
+    flex-basis: 260px;
+    max-width: 296px;
+  }
+}
+
+/* ==================== 7. Responsive: Standard Laptop (<= 1440px, incl. 1390 & 1280) ==================== */
+@media (max-width: 1440px) {
+  body > header,
+  html[data-theme="apart"] body > header {
+    padding: 7px 12px;
+    gap: 8px;
+    min-height: 50px;
+  }
+
+  body > header .header-left {
+    flex: 1 1 170px;
+  }
+
+  body > header .title-row {
+    gap: 6px;
+  }
+
+  body > header h1,
+  html[data-theme="apart"] body > header h1 {
+    font-size: 15px;
+  }
+
+  /* Suppress secondary suffix so project title never wraps or clips at 1280–1390 */
+  body > header h1 .project-suffix,
+  html[data-theme="apart"] body > header h1 .project-suffix {
+    display: none;
+  }
+
+  body > header .subtitle,
+  html[data-theme="apart"] body > header .subtitle {
+    font-size: 11px;
+  }
+
+  body > header .landinfo-btn,
+  html[data-theme="apart"] body > header .landinfo-btn {
+    padding: 4px 8px;
+    min-height: 26px;
+    font-size: 11.5px;
+  }
+
+  body > header .header-right,
+  html[data-theme="apart"] body > header .header-right {
+    gap: 5px;
+  }
+
+  body > header .view-toggle .mode-btn,
+  html[data-theme="apart"] body > header .view-toggle .mode-btn {
+    padding: 4px 8px;
+    min-height: 28px;
+    font-size: 11.5px;
+  }
+
+  body > header .basemap-toggle .basemap-btn,
+  html[data-theme="apart"] body > header .basemap-toggle .basemap-btn {
+    padding: 4px 7px;
+    min-height: 28px;
+    font-size: 11.5px;
+  }
+
+  body.mode-3d header .globe-options button,
+  html[data-theme="apart"] body.mode-3d header .globe-options button {
+    padding: 4px 8px;
+    min-height: 28px;
+    font-size: 11.5px;
+  }
+
+  html:not([data-site="hanam"]) header #progress,
+  html[data-theme="apart"]:not([data-site="hanam"]) header #progress {
+    flex: 0 1 198px;
+    min-width: 168px;
+    max-width: 222px;
+    padding: 3px 7px 4px;
+  }
+
+  header #progress-text,
+  html[data-theme="apart"] header #progress-text {
+    font-size: 10.5px;
+    line-height: 1.25;
+  }
+
+  body > header #open-newproject,
+  body > header #open-projects,
+  body > header #open-editor,
+  html[data-theme="apart"] body > header #open-newproject,
+  html[data-theme="apart"] body > header #open-projects,
+  html[data-theme="apart"] body > header #open-editor {
+    padding: 4px 8px;
+    min-height: 28px;
+    font-size: 11.5px;
+  }
+
+  body > header #reset-key,
+  html[data-theme="apart"] body > header #reset-key {
+    padding: 4px 7px;
+    min-width: 28px;
+    min-height: 28px;
+    font-size: 11.5px;
+  }
+
+  body > header #active-project-label,
+  html[data-theme="apart"] body > header #active-project-label {
+    max-width: 78px;
+  }
+}
+
+/* ==================== 8. Responsive: Narrow Desktop / Tablet Landscape (<= 1180px, incl. 1024) ==================== */
+@media (max-width: 1180px) {
+  body > header,
+  html[data-theme="apart"] body > header {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    padding: 6px 12px;
+  }
+
+  body > header .header-left,
+  html[data-theme="apart"] body > header .header-left {
+    flex: 1 1 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  body > header .title-row,
+  html[data-theme="apart"] body > header .title-row {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  body > header .subtitle,
+  html[data-theme="apart"] body > header .subtitle {
+    flex: 0 1 46%;
+    max-width: 46%;
+    text-align: right;
+  }
+
+  body > header .header-right,
+  html[data-theme="apart"] body > header .header-right {
+    flex: 1 1 100%;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  html:not([data-site="hanam"]) header #progress,
+  html[data-theme="apart"]:not([data-site="hanam"]) header #progress {
+    flex: 1 1 180px;
+    min-width: 155px;
+    max-width: 280px;
+  }
+
+  body > header #active-project-label,
+  html[data-theme="apart"] body > header #active-project-label {
+    max-width: 88px;
+  }
+}
+
+/* Intermediate tablet widths (769px–960px): move status to slim full-width row */
+@media (max-width: 960px) and (min-width: 769px) {
+  body > header .header-right,
+  html[data-theme="apart"] body > header .header-right {
+    flex-wrap: wrap;
+    row-gap: 5px;
+  }
+
+  html:not([data-site="hanam"]) header #progress,
+  html[data-theme="apart"]:not([data-site="hanam"]) header #progress {
+    order: 20;
+    flex: 1 0 100%;
+    min-width: 0;
+    max-width: none;
+    padding: 3px 8px 4px;
+  }
+
+  body > header #active-project-label,
+  html[data-theme="apart"] body > header #active-project-label {
+    max-width: 72px;
+  }
+}
+
+/* ==================== 9. Responsive: Mobile & Tablet Portrait (<= 768px, incl. 768 & 390) ==================== */
+@media (max-width: 768px) {
+  body > header,
+  html[data-theme="apart"] body > header {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    padding: 6px 10px !important;
+    gap: 5px !important;
+    min-height: 0;
+  }
+
+  body > header .header-left,
+  html[data-theme="apart"] body > header .header-left {
+    width: 100%;
+    flex: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  body > header .title-row,
+  html[data-theme="apart"] body > header .title-row {
+    width: 100%;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 6px !important;
+  }
+
+  body > header h1,
+  html[data-theme="apart"] body > header h1 {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 14px !important;
+  }
+
+  body > header .subtitle,
+  html[data-theme="apart"] body > header .subtitle {
+    display: block !important;
+    flex: none;
+    max-width: 100%;
+    text-align: left;
+    font-size: 10.5px;
+  }
+
+  body > header .landinfo-btn,
+  html[data-theme="apart"] body > header .landinfo-btn {
+    padding: 3px 9px !important;
+    min-height: 26px;
+    font-size: 11.5px !important;
+  }
+
+  /* Project/editor/retry-key controls live in sidebar .mobile-tools-section */
+  body > header #open-newproject,
+  body > header #open-editor,
+  body > header #reset-key,
+  body > header #open-projects,
+  html[data-theme="apart"] body > header #open-newproject,
+  html[data-theme="apart"] body > header #open-editor,
+  html[data-theme="apart"] body > header #reset-key,
+  html[data-theme="apart"] body > header #open-projects {
+    display: none !important;
+  }
+
+  /* CSS Grid toolbar keeps view-toggle + basemap/globe-options on Row 1 and status on Row 2 */
+  body > header .header-right,
+  html[data-theme="apart"] body > header .header-right {
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 6px !important;
+    row-gap: 5px !important;
+    width: 100%;
+    flex: none;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  body > header .view-toggle,
+  html[data-theme="apart"] body > header .view-toggle {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  body > header .view-toggle .mode-btn,
+  html[data-theme="apart"] body > header .view-toggle .mode-btn {
+    padding: 4px 8px !important;
+    min-height: 28px;
+    font-size: 11px !important;
+  }
+
+  /* Keep ALL 5 basemaps accessible on mobile (fixes styles.css hiding Esri/Topo/OSM) */
+  body > header .basemap-toggle,
+  html[data-theme="apart"] body > header .basemap-toggle {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    display: flex;
+    max-width: 100%;
+    min-width: 0;
+    gap: 0 !important;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body > header .basemap-toggle::-webkit-scrollbar,
+  html[data-theme="apart"] body > header .basemap-toggle::-webkit-scrollbar {
+    display: none;
+  }
+
+  body > header .basemap-toggle .basemap-btn[data-basemap],
+  html[data-theme="apart"] body > header .basemap-toggle .basemap-btn[data-basemap] {
+    display: inline-flex !important;
+    flex: 0 0 auto;
+    padding: 4px 7px !important;
+    min-height: 28px;
+    font-size: 11px !important;
+  }
+
+  /* 3D .globe-options sits cleanly in Row 1 column 2 */
+  body.mode-3d header .globe-options,
+  html[data-theme="apart"] body.mode-3d header .globe-options {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    display: inline-flex !important;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+
+  body.mode-3d header .globe-options::-webkit-scrollbar {
+    display: none;
+  }
+
+  body.mode-3d header .globe-options button,
+  html[data-theme="apart"] body.mode-3d header .globe-options button {
+    padding: 4px 8px !important;
+    min-height: 28px;
+    font-size: 11px !important;
+  }
+
+  /* Slim full-width status bar with inline retry (NEVER oversized full-width retry) */
+  html:not([data-site="hanam"]) body > header #progress,
+  html[data-theme="apart"]:not([data-site="hanam"]) body > header #progress {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    row-gap: 3px;
+    column-gap: 0;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    flex: none;
+    order: 0;
+    margin: 0 !important;
+    padding: 4px 8px !important;
+    border-radius: 5px;
+    border: 1px solid var(--border-soft);
+  }
+
+  html[data-theme="apart"]:not([data-site="hanam"]) body > header #progress {
+    border-radius: 4px;
+    border: 1px solid var(--apart-border-soft);
+  }
+
+  html:not([data-site="hanam"]) body > header #progress.progress-degraded {
+    border-color: rgba(230, 162, 60, 0.34);
+  }
+
+  html:not([data-site="hanam"]) body > header #progress.progress-error {
+    border-color: rgba(239, 107, 107, 0.38);
+  }
+
+  html[data-theme="apart"]:not([data-site="hanam"]) body > header #progress.progress-degraded {
+    border-color: rgba(165, 102, 50, 0.34);
+  }
+
+  html[data-theme="apart"]:not([data-site="hanam"]) body > header #progress.progress-error {
+    border-color: var(--apart-danger-border);
+  }
+
+  html:not([data-site="hanam"]) body > header #progress:has(#progress-retry-btn:not([hidden])),
+  html[data-theme="apart"]:not([data-site="hanam"]) body > header #progress:has(#progress-retry-btn:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+  }
+
+  body > header #progress-text,
+  html[data-theme="apart"] body > header #progress-text {
+    font-size: 10.5px;
+    line-height: 1.28;
+  }
+
+  body > header #progress .progress-bar,
+  html[data-theme="apart"] body > header #progress .progress-bar {
+    height: 2px;
+    margin-top: 0;
+  }
+}
+
+/* ==================== 10. Responsive: Phones (<= 480px, incl. 390) ==================== */
+@media (max-width: 480px) {
+  body > header,
+  html[data-theme="apart"] body > header {
+    padding: 5px 8px !important;
+    gap: 4px !important;
+  }
+
+  /* Suppress secondary subtitle on phones to minimize vertical map coverage */
+  body > header .subtitle,
+  html[data-theme="apart"] body > header .subtitle {
+    display: none !important;
+  }
+
+  body > header .header-right,
+  html[data-theme="apart"] body > header .header-right {
+    column-gap: 5px !important;
+    row-gap: 4px !important;
+  }
+
+  body > header .view-toggle .mode-btn,
+  html[data-theme="apart"] body > header .view-toggle .mode-btn {
+    padding: 4px 7px !important;
+    font-size: 11px !important;
+  }
+
+  body > header .basemap-toggle .basemap-btn[data-basemap],
+  html[data-theme="apart"] body > header .basemap-toggle .basemap-btn[data-basemap] {
+    padding: 4px 6px !important;
+    font-size: 11px !important;
+  }
+}
+
+/* ==================== 11. Responsive: Ultra-Compact Phones (<= 380px, incl. 320) ==================== */
+@media (max-width: 380px) {
+  body > header,
+  html[data-theme="apart"] body > header {
+    padding: 5px 6px !important;
+    gap: 4px !important;
+  }
+
+  body > header h1,
+  html[data-theme="apart"] body > header h1 {
+    font-size: 13px !important;
+  }
+
+  body > header .landinfo-btn,
+  html[data-theme="apart"] body > header .landinfo-btn {
+    padding: 3px 7px !important;
+    min-height: 24px;
+    font-size: 10.5px !important;
+  }
+
+  body > header .view-toggle .mode-btn,
+  html[data-theme="apart"] body > header .view-toggle .mode-btn {
+    padding: 3px 5.5px !important;
+    min-height: 26px;
+    font-size: 10.5px !important;
+  }
+
+  body > header .view-toggle .sv-toggle-btn {
+    gap: 2px;
+  }
+
+  body > header .basemap-toggle .basemap-btn[data-basemap],
+  html[data-theme="apart"] body > header .basemap-toggle .basemap-btn[data-basemap] {
+    padding: 3px 5px !important;
+    min-height: 26px;
+    font-size: 10.5px !important;
+  }
+
+  body.mode-3d header .globe-options button,
+  html[data-theme="apart"] body.mode-3d header .globe-options button {
+    padding: 3px 6px !important;
+    min-height: 26px;
+    font-size: 10.5px !important;
+  }
+
+  html:not([data-site="hanam"]) body > header #progress,
+  html[data-theme="apart"]:not([data-site="hanam"]) body > header #progress {
+    padding: 3px 6px !important;
+  }
+
+  html:not([data-site="hanam"]) body > header #progress:has(#progress-retry-btn:not([hidden])),
+  html[data-theme="apart"]:not([data-site="hanam"]) body > header #progress:has(#progress-retry-btn:not([hidden])) {
+    column-gap: 6px;
+  }
+
+  body > header #progress-text,
+  html[data-theme="apart"] body > header #progress-text {
+    font-size: 10px;
+    line-height: 1.25;
+  }
+
+  body > header #progress-retry-btn,
+  html[data-theme="apart"] body > header #progress-retry-btn {
+    padding: 1px 6px !important;
+    min-height: 19px;
+    font-size: 10px !important;
+  }
+}
+
+/* ==================== 12. Protect Cesium Credits & Leaflet Attribution ==================== */
+.legend-toggle,
+#legend,
+html[data-theme="apart"] .legend-toggle,
+html[data-theme="apart"] #legend {
+  bottom: 38px;
+}
+
+body.mode-3d .legend-toggle,
+body.mode-3d #legend,
+html[data-theme="apart"] body.mode-3d .legend-toggle,
+html[data-theme="apart"] body.mode-3d #legend {
+  bottom: 42px;
+}
+
+@media (max-width: 768px) {
+  .mobile-fab,
+  html[data-theme="apart"] .mobile-fab {
+    bottom: 40px;
+  }
+
+  .legend-toggle,
+  #legend,
+  html[data-theme="apart"] .legend-toggle,
+  html[data-theme="apart"] #legend {
+    bottom: 40px;
+  }
+
+  body.mode-3d .mobile-fab,
+  body.mode-3d .legend-toggle,
+  body.mode-3d #legend,
+  html[data-theme="apart"] body.mode-3d .mobile-fab,
+  html[data-theme="apart"] body.mode-3d .legend-toggle,
+  html[data-theme="apart"] body.mode-3d #legend {
+    bottom: 44px;
+  }
+}
+
+/* ==================== 13. Hanam Site Isolation Safeguard ==================== */
+html[data-site="hanam"] body > header #open-landinfo,
+html[data-site="hanam"] body > header #open-newproject,
+html[data-site="hanam"] body > header #open-projects,
+html[data-site="hanam"] body > header #open-editor,
+html[data-site="hanam"] body > header #reset-key,
+html[data-site="hanam"] body > header #progress {
+  display: none !important;
+}
+
+/* ==================== 14. Reduced Motion ==================== */
+@media (prefers-reduced-motion: reduce) {
+  body > header *,
+  body > header *::before,
+  body > header *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Leave room for touch controls and provider credits in narrow layouts. */
+header .basemap-btn:disabled { display: none !important; }
+header .basemap-toggle { flex-shrink: 0; }
+#street-panel .sv-tabs[hidden], .sv-tabs[hidden] {display:none!important}
+.sv-panel:not(.sv-panel--expanded):has(.sv-kakao-frame) {width:min(580px,calc(100% - 28px));max-width:calc(100% - 28px);bottom:34px;}
+.sv-panel:not(.sv-panel--expanded) .sv-kakao-wrap { height: clamp(230px,38vh,380px) }
+.sv-kakao-frame { width:150%; height:150%; transform:scale(.66666667); transform-origin:top left }
+.sv-panel--expanded .sv-kakao-frame {width:100%;height:100%;transform:none}
+.sv-panel:has(.sv-kakao-frame) .sv-kakao-meta {display:none}
+.sv-panel:has(.sv-kakao-frame) .sv-panel-foot {display:none}
+@media (max-width:760px){
+ .sv-panel:not(.sv-panel--expanded):has(.sv-kakao-frame),
+ html[data-site="hanam"] .sv-panel:not(.sv-panel--expanded):has(.sv-kakao-frame) {
+  left:8px;right:8px;bottom:36px;max-height:calc(100% - 118px);width:auto;max-width:none;
+ }
+ .sv-panel:not(.sv-panel--expanded) .sv-kakao-wrap {height:clamp(200px,39vh,330px)}
+ .sv-kakao-frame {width:175%;height:175%;transform:scale(.57142857)}
+ .sv-panel--expanded .sv-kakao-frame{width:140%;height:140%;transform:scale(.71428571)}
+}
+
+.sv-kakao-wrap[hidden] { display:none!important }
+.sv-kakao-wrap[hidden] + .sv-kakao-meta {white-space:normal;line-height:1.5}
+.sv-panel:has(.sv-kakao-wrap[hidden]) .sv-link {min-height:42px}
+.leaflet-popup-content .popup-row strong {white-space:nowrap;flex-shrink:0}
+
+html[data-theme="apart"] body > header .basemap-toggle .basemap-btn[data-basemap]:disabled {display:none!important}
+#street-panel.sv-panel:not(.sv-panel--expanded) {bottom:36px}
+@media(min-width:900px) {
+  #street-panel.sv-panel--pano:not(.sv-panel--expanded):not(.sv-panel--large) {width:min(490px,45vw)}
+  #street-panel .sv-pano-canvas { min-height:255px; }
+}
+@media(max-width:760px){
+ #street-panel.sv-panel:not(.sv-panel--expanded) { max-height:calc(100% - 124px); }
+ #street-panel.sv-panel .sv-panel-foot { display:none }
+ #street-panel .sv-panel-body {gap:7px}
+}

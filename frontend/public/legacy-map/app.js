@@ -1,5 +1,6 @@
 // TwinLand - 필지 경계 지도
-// VWorld 오픈API: 주소 → 좌표 → 지적 폴리곤 조회
+// 기본 항공 배경: Esri World Imagery (무인증 즉시 렌더) + OSM 자동 폴백
+// VWorld 오픈API(WMTS/WMS/주소/WFS/NED): 동일 출처 무자격 프록시(/api/vworld/*) + 상태 점검 + 오프라인 참고 경계 지원
 // 기본 필지: 경기도 여주시 북내면 상교리 41필지 (DATA/전체지번.png 기준, 총 316,270 m²)
 
 
@@ -33,18 +34,180 @@ function updateProjectHeader() {
   }
 }
 
-const STORAGE_KEY = 'vworld_api_key';
+// ==================== 상수 ====================
+const VWORLD_STATUS_TIMEOUT_MS = 5000;
+const VWORLD_API_TIMEOUT_MS = 10000;
+const BASEMAP_TILE_TIMEOUT_MS = 8500;
+const VWORLD_EXCLUSIVE_BASEMAPS = new Set(['satellite', 'base']);
+
+const BASEMAP_LABELS = {
+  esri: 'Esri 위성',
+  osm: 'OSM',
+  terrain: 'Esri 지형',
+  satellite: 'VWorld 위성',
+  base: 'VWorld 일반',
+};
+
+const VWORLD_REASON_LABELS = {
+  ok: '정상',
+  expired: '인증키 만료',
+  missing: 'VWorld 키 미설정',
+  invalid: 'VWorld 키 오류',
+  unavailable: 'VWorld 서비스 응답 없음',
+};
+
+function vworldReasonText(reason) {
+  return VWORLD_REASON_LABELS[reason] || 'VWorld 일시 중단';
+}
+
+function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 // ==================== 상태 ====================
-let map;
+let map = null;
 let baseLayers = {};
+let basePrimaryTileLayers = {};
 let currentBaseLayer = null;
+let currentBaseLayerName = null;
 let cadastralLayer = null;
-let polygonsById = {};   // no -> { polygon, label, parcel }
+const polygonsById = {};   // no -> { polygon, label, parcel, source }
 window.polygonsById = polygonsById;
-let resolvedParcels = []; // 성공한 필지만
-let currentApiKey = '';   // WMS 오버레이 토글용 (startMap 시 세팅)
-const wmsLayers = {};     // { layerKey: L.tileLayer.wms }
+let resolvedParcels = [];  // 성공(또는 참고 경계) 필지
+const wmsLayers = {};      // { layerKey: L.tileLayer.wms }
+
+// VWorld 가용성 상태 (초기에는 점검 전)
+let vworldStatus = { available: false, reason: 'unavailable', checked: false };
+window.VWORLD_STATUS = vworldStatus;
+
+// 사용자 지도 조작 여부 (로딩 후 자동 fitBounds 가 사용자 조작을 덮어쓰지 않도록)
+let userHasInteractedWithMap = false;
+let isProgrammaticMove = false;
+let hasAutoFittedInitial = false;
+
+// 베이스맵 타일 상태 감시
+let basemapSessionCounter = 0;
+let basemapMonitor = null;
+const failedBasemaps = new Set();
+let preferredBasemapBeforeFallback = null;
+
+// 필지 로드 실행 제어 (중복/재시도 시 이전 작업 취소)
+let parcelLoadRunId = 0;
+let activeLoadAbortController = null;
+let isRechecking = false;
+
+// 상태 바 통합 상태
+const statusState = {
+  parcelText: '지도 준비 중...',
+  done: 0,
+  total: 1,
+  basemapNotice: '',
+  basemapDetail: '',
+  basemapFailedName: null,
+  vworldNotice: '',
+  vworldDetail: '',
+  showRetry: false,
+  tone: 'normal', // 'normal' | 'degraded' | 'error'
+};
+
+// ==================== 상태 표시 (진행 영역) ====================
+function ensureProgressRetryButton() {
+  const wrap = document.getElementById('progress');
+  if (!wrap) return null;
+  let btn = document.getElementById('progress-retry-btn');
+  if (btn) return btn;
+
+  const textEl = document.getElementById('progress-text');
+  btn = document.createElement('button');
+  btn.id = 'progress-retry-btn';
+  btn.type = 'button';
+  btn.textContent = '재시도';
+  btn.hidden = true;
+  btn.title = '지도·VWorld 연결 상태 다시 확인';
+  btn.style.cssText = [
+    'margin-left:6px',
+    'padding:1px 6px',
+    'font-size:11px',
+    'line-height:1.4',
+    'border-radius:3px',
+    'border:1px solid rgba(255,255,255,0.28)',
+    'background:rgba(255,255,255,0.1)',
+    'color:inherit',
+    'cursor:pointer',
+    'vertical-align:middle',
+  ].join(';');
+  btn.addEventListener('click', () => {
+    recheckAndRetry({ userInitiated: true });
+  });
+
+  if (textEl && textEl.parentNode === wrap) {
+    textEl.insertAdjacentElement('afterend', btn);
+  } else {
+    wrap.appendChild(btn);
+  }
+  return btn;
+}
+
+function renderStatus() {
+  const wrap = document.getElementById('progress');
+  const textEl = document.getElementById('progress-text');
+  const fillEl = document.getElementById('progress-bar-fill');
+  const retryBtn = ensureProgressRetryButton();
+
+  const parts = [];
+  if (statusState.basemapNotice) parts.push(statusState.basemapNotice);
+  if (statusState.parcelText) parts.push(statusState.parcelText);
+  const display = parts.join(' · ') || '준비 완료';
+
+  if (textEl) textEl.textContent = display;
+
+  if (fillEl) {
+    const pct = statusState.total > 0
+      ? Math.max(0, Math.min(100, (statusState.done / statusState.total) * 100))
+      : 100;
+    fillEl.style.width = `${pct}%`;
+    if (statusState.tone === 'error') {
+      fillEl.style.background = '#ef6b6b';
+    } else if (statusState.tone === 'degraded') {
+      fillEl.style.background = '#e6a23c';
+    } else {
+      fillEl.style.background = '';
+    }
+  }
+
+  if (wrap) {
+    wrap.classList.toggle('progress-degraded', statusState.tone === 'degraded');
+    wrap.classList.toggle('progress-error', statusState.tone === 'error');
+    const detailParts = [statusState.basemapDetail, statusState.vworldDetail, statusState.parcelText].filter(Boolean);
+    wrap.title = detailParts.join('\n');
+  }
+
+  if (retryBtn) {
+    const needRetry = Boolean(statusState.showRetry || statusState.basemapNotice || (!vworldStatus.available && vworldStatus.checked));
+    retryBtn.hidden = !needRetry;
+    retryBtn.disabled = isRechecking;
+    retryBtn.textContent = isRechecking ? '확인 중...' : '재시도';
+  }
+}
+
+function updateProgress(done, total, text, opts = {}) {
+  statusState.done = done;
+  statusState.total = total;
+  statusState.parcelText = text;
+  if (opts.tone) statusState.tone = opts.tone;
+  if (typeof opts.showRetry === 'boolean') statusState.showRetry = opts.showRetry;
+  if (typeof opts.vworldDetail === 'string') statusState.vworldDetail = opts.vworldDetail;
+  renderStatus();
+}
+
+function updateParcelCounter(shown, total) {
+  const el = document.getElementById('count');
+  if (el) el.textContent = `(${shown}/${total})`;
+}
 
 // ==================== 범례 토글 ====================
 function setupLegendToggle() {
@@ -53,7 +216,7 @@ function setupLegendToggle() {
   const close = document.getElementById('legend-close');
   if (!btn || !legend) return;
 
-  const STORAGE_KEY = 'twinland_legend_open';
+  const LEGEND_STORAGE_KEY = 'twinland_legend_open';
   const setState = (open, persist = true) => {
     if (open) {
       legend.hidden = false;
@@ -63,13 +226,13 @@ function setupLegendToggle() {
       btn.setAttribute('aria-pressed', 'false');
     }
     if (persist) {
-      try { localStorage.setItem(STORAGE_KEY, open ? '1' : '0'); } catch {}
+      try { localStorage.setItem(LEGEND_STORAGE_KEY, open ? '1' : '0'); } catch {}
     }
   };
 
   // 초기 상태 복원 (없으면 닫힘)
   let initial = false;
-  try { initial = localStorage.getItem(STORAGE_KEY) === '1'; } catch {}
+  try { initial = localStorage.getItem(LEGEND_STORAGE_KEY) === '1'; } catch {}
   setState(initial, false);
 
   btn.addEventListener('click', () => setState(true));
@@ -90,6 +253,13 @@ function setupMobileTools() {
   const sidebar = document.getElementById('sidebar');
   if (!sidebar) return;
   sidebar.querySelectorAll('.mobile-tool-btn[data-proxy]').forEach((btn) => {
+    // 기존 '키 재설정' 모바일 버튼이 남아있으면 연결 재확인 용도로 정돈
+    if (btn.dataset.proxy === 'reset-key') {
+      const iconEl = btn.querySelector('.mobile-tool-icon');
+      const labelEl = btn.querySelector('.mobile-tool-label');
+      if (iconEl && iconEl.textContent.trim() === '🔑') iconEl.textContent = '🔄';
+      if (labelEl && labelEl.textContent.includes('키')) labelEl.textContent = '연결 재확인';
+    }
     btn.addEventListener('click', () => {
       const targetId = btn.dataset.proxy;
       const target = document.getElementById(targetId);
@@ -98,7 +268,7 @@ function setupMobileTools() {
       sidebar.classList.remove('open');
       document.getElementById('mobile-sidebar-backdrop')?.classList.remove('open');
       document.getElementById('mobile-sidebar-fab')?.classList.remove('hidden');
-      // 짧게 지연 후 클릭 (transition 끝난 뒤 모달 오픈)
+      // 짧게 지연 후 클릭 (transition 끝난 뒤 실행)
       setTimeout(() => target.click(), 260);
     });
   });
@@ -133,9 +303,28 @@ function setupMobileSidebar() {
   });
 }
 
+// ==================== 키 모달 비활성화 & 재확인/재시도 액션 ====================
+function setupRetryAction() {
+  // 시작 시 키 입력 모달을 띄우지 않음 (서버 프록시 기반 무자격 방식)
+  const keyModal = document.getElementById('key-modal');
+  if (keyModal) keyModal.classList.add('hidden');
+
+  const retryBtn = document.getElementById('reset-key');
+  if (retryBtn) {
+    retryBtn.title = '지도·VWorld 연결 상태 재확인 및 다시 시도';
+    retryBtn.setAttribute('aria-label', '연결 재확인 및 다시 시도');
+    if (retryBtn.textContent.trim() === '🔑' || !retryBtn.textContent.trim()) {
+      retryBtn.textContent = '🔄';
+    }
+    retryBtn.addEventListener('click', () => {
+      recheckAndRetry({ userInitiated: true });
+    });
+  }
+}
+
 // ==================== 초기화 ====================
 function init() {
-  setupKeyModal();
+  setupRetryAction();
   updateProjectHeader();
   setupMobileSidebar();
   setupMobileTools();
@@ -144,77 +333,409 @@ function init() {
   setupFilters();
   setupCollapsibles();
 
-  // 우선순위: 1) .env → config.js 로 주입된 window.VWORLD_KEY,
-  //          2) localStorage,  3) 모달 입력
-  let envKey = (window.VWORLD_KEY || '').trim();
-  if (envKey === 'PASTE_YOUR_KEY_HERE') envKey = '';
-  const storageKey = localStorage.getItem(STORAGE_KEY);
-  const key = envKey || storageKey;
+  const total = (window.PARCELS || []).length;
+  updateParcelCounter(0, total);
 
-  if (!key) {
-    showKeyModal();
-    return;
-  }
-  if (envKey) {
-    console.info('[app] .env → config.js 에서 VWorld 키 로드');
-  }
-  startMap(key);
+  // config/key 여부와 무관하게 Leaflet 지도와 Esri 기본 항공 타일을 즉시 생성
+  startMap();
 }
 
-function showKeyModal() {
-  document.getElementById('key-modal').classList.remove('hidden');
-  const hint = document.getElementById('domain-hint');
-  hint.textContent = `${window.location.protocol}//${window.location.host || 'localhost:8000'}`;
+// ==================== VWorld 가용성 점검 ====================
+async function checkVWorldStatus(timeoutMs = VWORLD_STATUS_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch('/api/vworld/status', {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      let reason = 'unavailable';
+      try {
+        const body = await res.json();
+        if (body && typeof body.reason === 'string') reason = body.reason;
+      } catch {}
+      return { available: false, reason, checked: true };
+    }
+    const data = await res.json();
+    const available = Boolean(data && data.available);
+    const reason = (data && typeof data.reason === 'string')
+      ? data.reason
+      : (available ? 'ok' : 'unavailable');
+    return { available, reason, checked: true };
+  } catch (e) {
+    console.warn('[vworld] 상태 확인 실패:', e?.name === 'AbortError' ? 'timeout' : (e?.message || e));
+    return { available: false, reason: 'unavailable', checked: true };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-function setupKeyModal() {
-  document.getElementById('key-save').addEventListener('click', () => {
-    const val = document.getElementById('key-input').value.trim();
-    if (!val) {
-      alert('API 키를 입력해주세요');
-      return;
+function setControlDisabledState(el, disabled, reasonTooltip) {
+  if (!el) return;
+  if (!('origTitle' in el.dataset)) {
+    el.dataset.origTitle = el.getAttribute('title') || '';
+  }
+  el.disabled = disabled;
+  if (disabled) {
+    el.setAttribute('aria-disabled', 'true');
+    el.classList.add('vworld-disabled');
+    if (reasonTooltip) el.title = reasonTooltip;
+  } else {
+    el.removeAttribute('aria-disabled');
+    el.classList.remove('vworld-disabled');
+    el.title = el.dataset.origTitle || '';
+  }
+
+  // 체크박스의 부모 label 시각 표시 (비활성 사유 안내)
+  const label = el.closest && el.closest('label');
+  if (label) {
+    if (!('origTitle' in label.dataset)) {
+      label.dataset.origTitle = label.getAttribute('title') || '';
     }
-    localStorage.setItem(STORAGE_KEY, val);
-    document.getElementById('key-modal').classList.add('hidden');
-    startMap(val);
-  });
-  document.getElementById('reset-key').addEventListener('click', () => {
-    if (confirm('API 키를 재설정하시겠습니까?')) {
-      localStorage.removeItem(STORAGE_KEY);
-      location.reload();
+    label.classList.toggle('vworld-disabled', disabled);
+    label.style.opacity = disabled ? '0.5' : '';
+    label.style.cursor = disabled ? 'not-allowed' : '';
+    label.title = disabled ? (reasonTooltip || '') : (label.dataset.origTitle || '');
+  }
+}
+
+function applyVWorldAvailability(status) {
+  vworldStatus = {
+    available: Boolean(status?.available),
+    reason: status?.reason || (status?.available ? 'ok' : 'unavailable'),
+    checked: true,
+  };
+  window.VWORLD_STATUS = vworldStatus;
+
+  const unavailable = !vworldStatus.available;
+  const reasonLabel = vworldReasonText(vworldStatus.reason);
+  const tooltip = unavailable ? `${reasonLabel} — VWorld 서비스 복구 시 사용 가능` : '';
+
+  // 1) VWorld 전용 베이스맵 버튼만 비활성화 (Esri, 지형, OSM 은 항상 유지)
+  document.querySelectorAll('.basemap-btn').forEach(btn => {
+    const bm = btn.dataset.basemap;
+    if (VWORLD_EXCLUSIVE_BASEMAPS.has(bm)) {
+      setControlDisabledState(btn, unavailable, tooltip);
     }
   });
+
+  // 현재 활성 베이스맵이 VWorld 전용인데 중단된 경우 Esri(또는 OSM)로 전환
+  if (unavailable && VWORLD_EXCLUSIVE_BASEMAPS.has(currentBaseLayerName)) {
+    const target = failedBasemaps.has('esri') ? 'osm' : 'esri';
+    switchBasemap(target, { isFallback: false });
+  }
+
+  // 2) 지적편집도(VWorld WMS) 체크박스
+  const cadastralCb = document.getElementById('toggle-cadastral');
+  if (cadastralCb) {
+    if (unavailable) {
+      if (!('wanted' in cadastralCb.dataset)) {
+        cadastralCb.dataset.wanted = cadastralCb.checked ? '1' : '0';
+      }
+      cadastralCb.checked = false;
+      if (cadastralLayer && map && map.hasLayer(cadastralLayer)) {
+        map.removeLayer(cadastralLayer);
+      }
+      setControlDisabledState(cadastralCb, true, tooltip);
+    } else {
+      setControlDisabledState(cadastralCb, false, '');
+      const wanted = cadastralCb.dataset.wanted !== '0';
+      delete cadastralCb.dataset.wanted;
+      cadastralCb.checked = wanted;
+      if (wanted && cadastralLayer && map && !map.hasLayer(cadastralLayer)) {
+        cadastralLayer.addTo(map);
+        restackMapLayers();
+      }
+    }
+  }
+
+  // 3) VWorld WMS GIS 오버레이 체크박스 (.wms-toggle) — 산림청 POI(#toggle-mountain-poi)는 비-VWorld이므로 유지
+  document.querySelectorAll('.wms-toggle').forEach(cb => {
+    if (unavailable) {
+      if (cb.checked) {
+        cb.checked = false;
+        toggleWMSLayer(cb.value, false, cb);
+      }
+      setControlDisabledState(cb, true, tooltip);
+    } else {
+      setControlDisabledState(cb, false, '');
+    }
+  });
+
+  // 4) 인접 부지 WFS/NED 오버레이 (.layer-toggle)
+  document.querySelectorAll('.layer-toggle').forEach(cb => {
+    if (unavailable) {
+      if (cb.checked) {
+        cb.checked = false;
+        removeAdjacentLayer(cb.value);
+      }
+      setControlDisabledState(cb, true, tooltip);
+    } else {
+      setControlDisabledState(cb, false, '');
+    }
+  });
+
+  // 5) 3D VWorld 건물 (#toggle-vworld-3d) — Google 3D / OSM 건물은 유지
+  const vworld3dCb = document.getElementById('toggle-vworld-3d');
+  if (vworld3dCb) {
+    if (unavailable && vworld3dCb.checked) {
+      vworld3dCb.checked = false;
+      if (window.VworldBuildings?.toggle) window.VworldBuildings.toggle(false);
+    }
+    setControlDisabledState(vworld3dCb, unavailable, tooltip);
+  }
+
+  statusState.vworldDetail = unavailable ? `VWorld 상태: ${reasonLabel}` : '';
+  renderStatus();
+}
+
+// ==================== 베이스맵 타일 감시 & 자동 폴백 ====================
+function isMapContainerVisible() {
+  const el = document.getElementById('map');
+  return Boolean(el && el.style.display !== 'none' && el.offsetWidth > 0 && el.offsetHeight > 0);
+}
+
+function clearBasemapTimer() {
+  if (basemapMonitor && basemapMonitor.timeoutId) {
+    clearTimeout(basemapMonitor.timeoutId);
+    basemapMonitor.timeoutId = null;
+  }
+}
+
+function attachBasemapHealthListeners(name, tileLayer) {
+  if (!tileLayer || tileLayer._twinlandHealthBound) return;
+  tileLayer._twinlandHealthBound = true;
+
+  tileLayer.on('tileloadstart', () => {
+    const m = basemapMonitor;
+    if (!m || m.name !== name || m.failedOver) return;
+    m.started++;
+    if (!m.timeoutId && m.loaded === 0 && isMapContainerVisible()) {
+      const sid = m.sessionId;
+      m.timeoutId = setTimeout(() => {
+        const cur = basemapMonitor;
+        if (!cur || cur.sessionId !== sid || cur.failedOver || cur.loaded > 0) return;
+        if (!isMapContainerVisible()) return;
+        handleBasemapFailure(name, 'timeout');
+      }, BASEMAP_TILE_TIMEOUT_MS);
+    }
+  });
+
+  tileLayer.on('tileload', () => {
+    const m = basemapMonitor;
+    if (!m || m.name !== name) return;
+    m.loaded++;
+    clearBasemapTimer();
+    failedBasemaps.delete(name);
+    if (statusState.basemapFailedName === name) {
+      statusState.basemapNotice = '';
+      statusState.basemapDetail = '';
+      statusState.basemapFailedName = null;
+      if (vworldStatus.available) statusState.tone = 'normal';
+      renderStatus();
+    }
+  });
+
+  tileLayer.on('tileerror', () => {
+    const m = basemapMonitor;
+    if (!m || m.name !== name || m.failedOver) return;
+    m.errored++;
+    const allFailed = m.loaded === 0 && (m.errored >= 3 || (m.started > 0 && m.errored >= m.started));
+    const severeFailure = m.errored >= 6 && m.errored > m.loaded * 2;
+    if (allFailed || severeFailure) {
+      handleBasemapFailure(name, 'tileerror');
+    }
+  });
+
+  tileLayer.on('load', () => {
+    const m = basemapMonitor;
+    if (!m || m.name !== name || m.failedOver) return;
+    if (m.loaded === 0 && m.errored > 0) {
+      handleBasemapFailure(name, 'tileerror');
+    }
+  });
+}
+
+function pickFallbackBasemap(failedName) {
+  // Esri(또는 지형) 실패 시 공식 OSM 으로 폴백
+  if (failedName === 'esri') {
+    return failedBasemaps.has('osm') ? null : 'osm';
+  }
+  if (failedName === 'terrain' || failedName === 'satellite' || failedName === 'base') {
+    if (!failedBasemaps.has('esri')) return 'esri';
+    if (!failedBasemaps.has('osm')) return 'osm';
+    return null;
+  }
+  if (failedName === 'osm') {
+    if (!failedBasemaps.has('esri')) return 'esri';
+    return null;
+  }
+  return null;
+}
+
+function handleBasemapFailure(failedName, cause) {
+  if (!basemapMonitor || basemapMonitor.name !== failedName || basemapMonitor.failedOver) return;
+  basemapMonitor.failedOver = true;
+  clearBasemapTimer();
+  failedBasemaps.add(failedName);
+
+  const label = BASEMAP_LABELS[failedName] || failedName;
+  const causeLabel = cause === 'timeout' ? '응답 시간 초과' : '타일 로드 오류';
+  console.warn(`[basemap] ${label} ${causeLabel}`);
+
+  const fallbackName = pickFallbackBasemap(failedName);
+  if (fallbackName) {
+    if (!preferredBasemapBeforeFallback && !VWORLD_EXCLUSIVE_BASEMAPS.has(failedName)) {
+      preferredBasemapBeforeFallback = failedName;
+    }
+    const fbLabel = BASEMAP_LABELS[fallbackName] || fallbackName;
+    statusState.basemapNotice = `${label} ${cause === 'timeout' ? '지연' : '오류'}→${fbLabel}`;
+    statusState.basemapDetail = `${label} ${causeLabel}로 ${fbLabel} 지도로 자동 전환됨`;
+    statusState.basemapFailedName = failedName;
+    statusState.showRetry = true;
+    if (statusState.tone === 'normal') statusState.tone = 'degraded';
+    switchBasemap(fallbackName, { isFallback: true });
+    renderStatus();
+  } else {
+    statusState.basemapNotice = '배경 타일 로드 실패';
+    statusState.basemapDetail = `${label} ${causeLabel} (네트워크 확인 후 재시도)`;
+    statusState.basemapFailedName = failedName;
+    statusState.showRetry = true;
+    statusState.tone = 'error';
+    renderStatus();
+  }
+}
+
+function restackMapLayers() {
+  if (!map) return;
+  Object.values(wmsLayers).forEach(tl => {
+    if (tl && map.hasLayer(tl)) tl.bringToFront();
+  });
+  if (cadastralLayer && map.hasLayer(cadastralLayer)) {
+    cadastralLayer.bringToFront();
+  }
+  Object.values(polygonsById).forEach(({ polygon, label }) => {
+    if (polygon && map.hasLayer(polygon)) polygon.bringToFront();
+    if (label && map.hasLayer(label)) label.setZIndexOffset(1000);
+  });
+}
+
+function switchBasemap(name, opts = {}) {
+  const { isFallback = false, forceRetry = false } = opts;
+  if (!map) return false;
+  if (VWORLD_EXCLUSIVE_BASEMAPS.has(name) && !vworldStatus.available) {
+    return false;
+  }
+  const next = baseLayers[name];
+  if (!next) return false;
+  if (next === currentBaseLayer && !forceRetry) return true;
+
+  clearBasemapTimer();
+  const sameLayer = next === currentBaseLayer;
+
+  if (!isFallback) {
+    failedBasemaps.delete(name);
+    preferredBasemapBeforeFallback = null;
+    if (statusState.basemapFailedName) {
+      statusState.basemapNotice = '';
+      statusState.basemapDetail = '';
+      statusState.basemapFailedName = null;
+      if (vworldStatus.available) statusState.tone = 'normal';
+    }
+  }
+
+  basemapMonitor = {
+    sessionId: ++basemapSessionCounter,
+    name,
+    started: 0,
+    loaded: 0,
+    errored: 0,
+    failedOver: false,
+    timeoutId: null,
+  };
+
+  if (sameLayer) {
+    if (typeof next.redraw === 'function') {
+      next.redraw();
+    } else if (typeof next.eachLayer === 'function') {
+      next.eachLayer(l => { if (typeof l.redraw === 'function') l.redraw(); });
+    }
+  } else {
+    if (currentBaseLayer && map.hasLayer(currentBaseLayer)) {
+      map.removeLayer(currentBaseLayer);
+    }
+    currentBaseLayer = next;
+    currentBaseLayerName = name;
+    currentBaseLayer.addTo(map);
+  }
+
+  restackMapLayers();
+
+  document.querySelectorAll('.basemap-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.basemap === name);
+  });
+  renderStatus();
+  return true;
+}
+
+// ==================== 지도 조작 & 안전한 fitBounds ====================
+function safeProgrammaticFitBounds(bounds, options) {
+  if (!map || !bounds || !bounds.isValid || !bounds.isValid()) return;
+  isProgrammaticMove = true;
+  const reset = () => { isProgrammaticMove = false; };
+  try {
+    map.once('moveend', reset);
+    map.fitBounds(bounds, options);
+  } finally {
+    setTimeout(reset, 450);
+  }
+}
+
+function mergeBounds(boundsList) {
+  let merged = null;
+  for (const b of boundsList) {
+    if (!b || !b.isValid || !b.isValid()) continue;
+    merged = merged ? merged.extend(b) : L.latLngBounds(b.getSouthWest(), b.getNorthEast());
+  }
+  return merged;
 }
 
 // ==================== 지도 초기화 ====================
-function startMap(key) {
-  currentApiKey = key;
-  // 여주시 북내면 상교리 대략 중심 (DATA/ 384-18 + 산31 근처)
-  // VWorld geocoder 가 필지 폴리곤을 받아오면 fitBounds 로 자동 조정됨.
+function startMap() {
+  // 여주시 북내면 상교리 대략 중심 (필지 로드 시 사용자 조작 전이면 자동 fitBounds)
   map = L.map('map', {
-    center: [37.354, 127.620],
+    center: window.TwinlandSites?.yeoju.center ?? [37.40528, 127.64989],
     zoom: 15,
     zoomControl: true,
   });
   window.LeafletMap = map;
 
+  // 사용자 직접 패닝/줌 감지 → 이후 지연 로드되는 필지/마커가 화면을 되돌리지 않게 보호
+  map.on('dragstart', () => { userHasInteractedWithMap = true; });
+  map.on('zoomstart', () => { if (!isProgrammaticMove) userHasInteractedWithMap = true; });
+  map.on('movestart', () => { if (!isProgrammaticMove) userHasInteractedWithMap = true; });
+
   // 2D/3D 토글
   const btn2d = document.getElementById('mode-2d');
   const btn3d = document.getElementById('mode-3d');
-  btn2d.addEventListener('click', () => {
+  btn2d?.addEventListener('click', () => {
     if (!window.CesiumApp) return;
     window.CesiumApp.hide();
     btn2d.classList.add('active');
-    btn3d.classList.remove('active');
+    btn3d?.classList.remove('active');
   });
-  btn3d.addEventListener('click', async () => {
+  btn3d?.addEventListener('click', async () => {
     if (!window.CesiumApp) return;
     btn3d.disabled = true;
     btn3d.textContent = '3D 로딩...';
     try {
       await window.CesiumApp.show();
+      if (!document.body.classList.contains('mode-3d')) return;
       btn3d.classList.add('active');
-      btn2d.classList.remove('active');
+      btn2d?.classList.remove('active');
     } catch (e) {
       console.error('3D 전환 실패:', e);
       alert('3D 로드 실패: ' + e.message);
@@ -225,106 +746,177 @@ function startMap(key) {
   });
 
   // 베이스 레이어
-  const satellite = L.tileLayer(
-    `https://api.vworld.kr/req/wmts/1.0.0/${key}/Satellite/{z}/{y}/{x}.jpeg`,
-    { maxZoom: 19, attribution: '© VWorld' }
-  );
-  const satelliteHybrid = L.tileLayer(
-    `https://api.vworld.kr/req/wmts/1.0.0/${key}/Hybrid/{z}/{y}/{x}.png`,
-    { maxZoom: 19 }
-  );
-  const base = L.tileLayer(
-    `https://api.vworld.kr/req/wmts/1.0.0/${key}/Base/{z}/{y}/{x}.png`,
-    { maxZoom: 19, attribution: '© VWorld' }
-  );
-  const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, attribution: '© OpenStreetMap'
-  });
-
-  // Esri World Imagery — 고해상도 위성 (API 키 불필요, 무료)
+  // 1) Esri World Imagery — 기본 초기 항공 지도 (VWorld 라벨 미부착, 무인증 즉시 렌더)
   const esriImagery = L.tileLayer(
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    { maxZoom: 19, attribution: '© Esri World Imagery' }
-  );
-  // Esri 하이브리드용 라벨 (VWorld Hybrid 재인스턴스 — 그룹 간 공유 금지)
-  const satelliteHybridForEsri = L.tileLayer(
-    `https://api.vworld.kr/req/wmts/1.0.0/${key}/Hybrid/{z}/{y}/{x}.png`,
-    { maxZoom: 19 }
-  );
-  // Esri World Topo — 지형 + 행정경계
-  const esriTopo = L.tileLayer(
-    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-    { maxZoom: 19, attribution: '© Esri World Topo' }
-  );
-
-  baseLayers.satellite = L.layerGroup([satellite, satelliteHybrid]);
-  baseLayers.base = base;
-  baseLayers.osm = osm;
-  baseLayers.esri = L.layerGroup([esriImagery, satelliteHybridForEsri]);
-  baseLayers.terrain = esriTopo;
-
-  baseLayers.satellite.addTo(map);
-  currentBaseLayer = baseLayers.satellite;
-
-  // 지적편집도 overlay (공공 WMS)
-  cadastralLayer = L.tileLayer.wms(
-    `https://api.vworld.kr/req/wms?key=${key}`,
     {
-      layers: 'lp_pa_cbnd_bubun',
-      format: 'image/png',
-      transparent: true,
-      version: '1.3.0',
       maxZoom: 19,
+      maxNativeZoom: 18,
+      attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community',
     }
   );
-  cadastralLayer.addTo(map);
+  // 2) 공식 OpenStreetMap — Esri 실패 시 자동 폴백 + 직접 선택 가능
+  const osm = L.tileLayer(
+    'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    {
+      maxZoom: 19,
+      maxNativeZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    }
+  );
+  // 3) Esri World Topo — 지형 + 행정경계
+  const esriTopo = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+    {
+      maxZoom: 19,
+      maxNativeZoom: 18,
+      attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, Intermap, USGS, METI/NASA',
+    }
+  );
+  // 4) VWorld 위성 + 하이브리드 (동일 출처 무자격 프록시)
+  const satellite = L.tileLayer(
+    '/api/vworld/wmts/Satellite/{z}/{y}/{x}.jpeg',
+    { maxZoom: 19, maxNativeZoom: 19, attribution: '&copy; VWorld' }
+  );
+  const satelliteHybrid = L.tileLayer(
+    '/api/vworld/wmts/Hybrid/{z}/{y}/{x}.png',
+    { maxZoom: 19, maxNativeZoom: 19 }
+  );
+  satelliteHybrid.on('tileerror', () => {
+    if (!satelliteHybrid._erroredOnce) {
+      satelliteHybrid._erroredOnce = true;
+      console.warn('[basemap] VWorld Hybrid 라벨 타일 응답 없음');
+    }
+  });
+  // 5) VWorld 일반지도 (동일 출처 무자격 프록시)
+  const base = L.tileLayer(
+    '/api/vworld/wmts/Base/{z}/{y}/{x}.png',
+    { maxZoom: 19, maxNativeZoom: 19, attribution: '&copy; VWorld' }
+  );
 
-  // 베이스맵 전환 (헤더 버튼)
-  const switchBasemap = (name) => {
-    const next = baseLayers[name];
-    if (!next || next === currentBaseLayer) return;
-    if (currentBaseLayer) map.removeLayer(currentBaseLayer);
-    currentBaseLayer = next;
-    currentBaseLayer.addTo(map);
-    if (cadastralLayer && map.hasLayer(cadastralLayer)) cadastralLayer.bringToFront();
-    Object.values(polygonsById).forEach(({polygon}) => polygon.bringToFront());
-    // WMS 오버레이도 최상단 유지
-    Object.values(wmsLayers).forEach(tl => { if (map.hasLayer(tl)) tl.bringToFront(); });
-    document.querySelectorAll('.basemap-btn').forEach(b => {
-      b.classList.toggle('active', b.dataset.basemap === name);
-    });
+  baseLayers = {
+    esri: esriImagery,
+    osm,
+    terrain: esriTopo,
+    satellite: L.layerGroup([satellite, satelliteHybrid]),
+    base,
   };
+  basePrimaryTileLayers = {
+    esri: esriImagery,
+    osm,
+    terrain: esriTopo,
+    satellite,
+    base,
+  };
+
+  Object.entries(basePrimaryTileLayers).forEach(([name, tl]) => {
+    attachBasemapHealthListeners(name, tl);
+  });
+
+  // 초기 기본 베이스맵: Esri 항공 (상태 점검을 기다리지 않고 즉시 렌더)
+  switchBasemap('esri');
+
+  // 지적편집도 overlay (동일 출처 무자격 프록시 — VWorld 정상 확인 후 부착)
+  cadastralLayer = L.tileLayer.wms('/api/vworld/wms', {
+    layers: 'lp_pa_cbnd_bubun',
+    format: 'image/png',
+    transparent: true,
+    version: '1.3.0',
+    maxZoom: 19,
+  });
+  cadastralLayer.on('tileerror', () => {
+    if (!cadastralLayer._erroredOnce) {
+      cadastralLayer._erroredOnce = true;
+      console.warn('[WMS] 지적편집도 타일 응답 없음');
+    }
+  });
+
+  // 베이스맵 전환 버튼 (이미 실패한 레이어 재클릭 시 수동 재시도)
   document.querySelectorAll('.basemap-btn').forEach(btn => {
-    btn.addEventListener('click', () => switchBasemap(btn.dataset.basemap));
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.basemap;
+      if (!target || btn.disabled) return;
+      const retry = target === currentBaseLayerName && failedBasemaps.has(target);
+      switchBasemap(target, { forceRetry: retry });
+    });
   });
 
-  document.getElementById('toggle-cadastral').addEventListener('change', (e) => {
-    if (e.target.checked) cadastralLayer.addTo(map);
-    else map.removeLayer(cadastralLayer);
+  const cadastralCb = document.getElementById('toggle-cadastral');
+  cadastralCb?.addEventListener('change', (e) => {
+    if (!vworldStatus.available) {
+      e.target.checked = false;
+      return;
+    }
+    if (e.target.checked) {
+      cadastralLayer.addTo(map);
+      restackMapLayers();
+    } else if (map.hasLayer(cadastralLayer)) {
+      map.removeLayer(cadastralLayer);
+    }
   });
 
-  document.getElementById('toggle-labels').addEventListener('change', (e) => {
-    Object.values(polygonsById).forEach(({label}) => {
+  const labelsCb = document.getElementById('toggle-labels');
+  labelsCb?.addEventListener('change', (e) => {
+    Object.values(polygonsById).forEach(({ label, parcel }) => {
       if (!label) return;
-      if (e.target.checked) label.addTo(map);
-      else map.removeLayer(label);
+      if (e.target.checked && isParcelVisibleByFilter(parcel)) label.addTo(map);
+      else if (map.hasLayer(label)) map.removeLayer(label);
     });
     if (window.CesiumApp && window.CesiumApp.toggleLabels) {
       window.CesiumApp.toggleLabels(e.target.checked);
     }
   });
 
-  // 인접 부지 오버레이 체크박스 리스너는 즉시 부착 (필지 로드와 독립)
-  setupAdjacentLayers(key);
-
-  // GIS 오버레이 탭 + WMS 토글 + 2D 필지 스타일 컨트롤 + POI 토글
+  // 인접 부지·GIS 탭·WMS·필지 스타일·산림 POI 컨트롤 즉시 부착
+  setupAdjacentLayers();
   setupGisTabs();
   setupWMSLayers();
   setupLeafletParcelStyleControls();
   setupMountainPoiToggle();
 
-  // 필지 로드
-  loadAllParcels(key);
+  // 비동기로 VWorld 상태 확인 후 필지 로드 (기본 타일 렌더 차단 없음)
+  recheckAndRetry({ userInitiated: false });
+}
+
+// ==================== 연결 재확인 + 재시도 ====================
+async function recheckAndRetry(opts = {}) {
+  const { userInitiated = false } = opts;
+  if (isRechecking) return;
+  isRechecking = true;
+
+  const resetBtn = document.getElementById('reset-key');
+  if (resetBtn) resetBtn.disabled = true;
+
+  // 사용자가 수동 재시도한 경우, 이전 실패/폴백 베이스맵이 있을 때만 타일도 재시도
+  if (userInitiated) {
+    const hadBasemapIssue = failedBasemaps.size > 0 || Boolean(preferredBasemapBeforeFallback) || Boolean(statusState.basemapNotice);
+    const targetBm = preferredBasemapBeforeFallback || currentBaseLayerName || 'esri';
+    failedBasemaps.clear();
+    preferredBasemapBeforeFallback = null;
+    if (hadBasemapIssue && !VWORLD_EXCLUSIVE_BASEMAPS.has(targetBm)) {
+      switchBasemap(targetBm, { forceRetry: true });
+    }
+  }
+
+  const total = (window.PARCELS || []).length;
+  updateProgress(0, Math.max(total, 1), 'VWorld 서비스 상태 확인 중...', {
+    tone: 'normal',
+    showRetry: false,
+  });
+
+  try {
+    const status = await checkVWorldStatus(VWORLD_STATUS_TIMEOUT_MS);
+    applyVWorldAvailability(status);
+    await loadAllParcels({
+      vworldAvailable: status.available,
+      vworldReason: status.reason,
+      userInitiated,
+    });
+  } finally {
+    isRechecking = false;
+    if (resetBtn) resetBtn.disabled = false;
+    renderStatus();
+  }
 }
 
 // ==================== GIS 오버레이 탭 ====================
@@ -350,7 +942,6 @@ const WMS_LAYER_CONFIG = {
   'road-net': { layer: 'lt_l_moctlink', label: '도로망' },
   'rail-net': { layer: 'lt_l_rwrlline', label: '철도망' },
   // 🌲 산림 — VWorld 카탈로그에 존재하는 산림청 관련 레이어 후보
-  //  (타일 미응답이면 tileerror 핸들러가 콘솔 경고. 외부 링크로 대체 조회 가능)
   'forest-stand': { layer: 'lt_c_forest',    label: '임상도' },
   'forest-soil':  { layer: 'lt_c_umsatang',  label: '산림입지토양도' },
   'forest-class': { layer: 'lt_c_umhilmos',  label: '산지구분도' },
@@ -398,7 +989,7 @@ function parcelColorFor(parcel) {
 }
 
 function applyLeafletParcelStyle() {
-  Object.values(polygonsById).forEach(({polygon, parcel}) => {
+  Object.values(polygonsById).forEach(({ polygon, parcel }) => {
     if (!polygon || !parcel) return;
     const base = parcelColorFor(parcel);
     polygon.setStyle({
@@ -416,10 +1007,10 @@ function setupLeafletParcelStyleControls() {
   const alphaLbl = document.getElementById('style-alpha-val');
   if (alphaEl) {
     alphaEl.value = leafletParcelStyle.alpha;
-    if (alphaLbl) alphaLbl.textContent = `${Math.round(leafletParcelStyle.alpha*100)}%`;
+    if (alphaLbl) alphaLbl.textContent = `${Math.round(leafletParcelStyle.alpha * 100)}%`;
     alphaEl.addEventListener('input', (e) => {
       leafletParcelStyle.alpha = parseFloat(e.target.value);
-      if (alphaLbl) alphaLbl.textContent = `${Math.round(leafletParcelStyle.alpha*100)}%`;
+      if (alphaLbl) alphaLbl.textContent = `${Math.round(leafletParcelStyle.alpha * 100)}%`;
       applyLeafletParcelStyle(); saveLeafletParcelStyle();
     });
   }
@@ -450,7 +1041,7 @@ function setupLeafletParcelStyleControls() {
       applyLeafletParcelStyle(); saveLeafletParcelStyle();
     });
   }
-  ['전','답','임','임야','대'].forEach(cat => {
+  ['전', '답', '임', '임야', '대'].forEach(cat => {
     const el = document.getElementById(`style-color-${cat}`);
     if (!el) return;
     el.value = leafletParcelStyle.colors[cat] || '#9e9e9e';
@@ -490,11 +1081,11 @@ let _mountainPoiLayerGroup = null;
 let _mountainPoiCache = null;
 
 const POI_CATEGORY_COLOR = {
-  '이정표':'#ffd54f','안내판':'#81c784','갈림길':'#ffb74d',
-  '정상':'#e57373','봉우리':'#ba68c8','화장실':'#4fc3f7',
-  '쉼터':'#aed581','주차장':'#90caf9','야영지':'#a5d6a7',
-  '전망대':'#ff8a65','대피소':'#f06292','수원':'#4dd0e1',
-  '약수':'#64b5f6','능선지점':'#dce775','기타':'#b0bec5',
+  '이정표': '#ffd54f', '안내판': '#81c784', '갈림길': '#ffb74d',
+  '정상': '#e57373', '봉우리': '#ba68c8', '화장실': '#4fc3f7',
+  '쉼터': '#aed581', '주차장': '#90caf9', '야영지': '#a5d6a7',
+  '전망대': '#ff8a65', '대피소': '#f06292', '수원': '#4dd0e1',
+  '약수': '#64b5f6', '능선지점': '#dce775', '기타': '#b0bec5',
 };
 
 async function loadMountainPoi() {
@@ -530,9 +1121,9 @@ function renderMountainPoi(data) {
       fillOpacity: 0.85,
     });
     marker.bindPopup(
-      `<div class="popup-title">🥾 ${p.name || '등산 지점'}</div>` +
-      `<div class="popup-row"><strong>분류</strong><span>${p.category}</span></div>` +
-      `<div class="popup-row"><strong>상세</strong><span>${p.detail || '-'}</span></div>` +
+      `<div class="popup-title">🥾 ${escapeHtml(p.name || '등산 지점')}</div>` +
+      `<div class="popup-row"><strong>분류</strong><span>${escapeHtml(p.category || '-')}</span></div>` +
+      `<div class="popup-row"><strong>상세</strong><span>${escapeHtml(p.detail || '-')}</span></div>` +
       `<div class="popup-row"><strong>거리</strong><span>${Math.round(p.distance_m)}m</span></div>`
     );
     marker.addTo(_mountainPoiLayerGroup);
@@ -584,20 +1175,21 @@ function setupWMSLayers() {
 
 function toggleWMSLayer(key, enabled, cb) {
   const cfg = WMS_LAYER_CONFIG[key];
-  if (!cfg || !map || !currentApiKey) return;
+  if (!cfg || !map) return;
   if (enabled) {
+    if (!vworldStatus.available) {
+      if (cb) cb.checked = false;
+      return;
+    }
     if (!wmsLayers[key]) {
-      const tl = L.tileLayer.wms(
-        `https://api.vworld.kr/req/wms?key=${currentApiKey}`,
-        {
-          layers: cfg.layer,
-          format: 'image/png',
-          transparent: true,
-          version: '1.3.0',
-          maxZoom: 19,
-          opacity: 0.75,
-        }
-      );
+      const tl = L.tileLayer.wms('/api/vworld/wms', {
+        layers: cfg.layer,
+        format: 'image/png',
+        transparent: true,
+        version: '1.3.0',
+        maxZoom: 19,
+        opacity: 0.75,
+      });
       tl.on('tileerror', () => {
         if (!tl._erroredOnce) {
           tl._erroredOnce = true;
@@ -607,12 +1199,7 @@ function toggleWMSLayer(key, enabled, cb) {
       wmsLayers[key] = tl;
     }
     wmsLayers[key].addTo(map);
-    wmsLayers[key].bringToFront();
-    if (cadastralLayer && map.hasLayer(cadastralLayer)) cadastralLayer.bringToFront();
-    Object.values(polygonsById).forEach(({polygon, label}) => {
-      polygon.bringToFront();
-      if (label) label.setZIndexOffset(1000);
-    });
+    restackMapLayers();
   } else {
     if (wmsLayers[key] && map.hasLayer(wmsLayers[key])) {
       map.removeLayer(wmsLayers[key]);
@@ -623,7 +1210,6 @@ function toggleWMSLayer(key, enabled, cb) {
 // ==================== 인접 부지 오버레이 ====================
 // 연속지적도(LP_PA_CBND_BUBUN)는 지목 속성 미노출.
 // → BBOX 로 전체 PNU 가져와 VWorld NED getLandCharacteristics 로 ladUseSittnNm(토지이용상황) 보강.
-// 기본 스타일. 채우기 투명도(fillOpacity)는 0..1. UI 에서 0..100 % 로 노출.
 const ADJ_LAYER_CONFIG = {
   road:     { label: '도로',           color: '#ff5722', fillOpacity: 0.45, matchAny: ['도로', '국도', '지방도', '고속도'] },
   ditch:    { label: '구거',           color: '#00e5ff', fillOpacity: 0.40, matchAny: ['구거'] },
@@ -656,10 +1242,8 @@ function saveAdjStyles() {
 }
 loadAdjStyles();
 
-// 지목 코드 (KLIS 표준, 28종). VWorld WFS 가 코드 필드를 돌려주면 이걸로 매칭
+// 지목 코드 (KLIS 표준, 28종)
 const JIMOK_CODE_ROAD = new Set(['14', '도']);
-
-// 인접도 판정 기준 (미터). 공유 경계 꼭짓점은 보통 0~1m, 여유로 15m
 const ADJACENCY_MAX_METERS = 15;
 
 const adjacentLayerGroups = {}; // type -> L.LayerGroup
@@ -672,16 +1256,16 @@ function getTargetBBoxString() {
   const polys = Object.values(polygonsById);
   if (polys.length === 0) return null;
   let bounds = polys[0].polygon.getBounds();
-  polys.slice(1).forEach(({polygon}) => { bounds = bounds.extend(polygon.getBounds()); });
+  polys.slice(1).forEach(({ polygon }) => { bounds = bounds.extend(polygon.getBounds()); });
   const pad = 0.003; // 약 300m
   const sw = bounds.getSouthWest(), ne = bounds.getNorthEast();
   _adjBBoxCached = `BOX(${sw.lng - pad},${sw.lat - pad},${ne.lng + pad},${ne.lat + pad})`;
   return _adjBBoxCached;
 }
 
-// BBOX 전체 필지 (캐시) — 한 번만 긁어 모든 오버레이가 공유
+// BBOX 전체 필지 (캐시)
 let _bboxParcelsCache = null;
-async function loadBBoxParcels(bbox, key) {
+async function loadBBoxParcels(bbox) {
   if (_bboxParcelsCache) return _bboxParcelsCache;
   const bboxCacheKey = `bbox:${bbox}`;
   const stored = cacheGet(bboxCacheKey);
@@ -690,29 +1274,52 @@ async function loadBBoxParcels(bbox, key) {
     _bboxParcelsCache = stored;
     return stored;
   }
-  console.info(`[adjacent] BBOX WFS 쿼리`, bbox);
-  const feats = await wfsQuery({ geomFilter: bbox, size: '1000', crs: 'EPSG:4326' }, key);
+  console.info('[adjacent] BBOX WFS 쿼리', bbox);
+  const feats = await wfsQuery({ geomFilter: bbox, size: '1000', crs: 'EPSG:4326' });
   console.info(`[adjacent] BBOX 응답 ${feats.length}건`);
   cacheSet(bboxCacheKey, feats);
   _bboxParcelsCache = feats;
   return feats;
 }
 
-// PNU 별 토지이용상황 (NED getLandCharacteristics) — 개별 캐시
-async function fetchLandCharacteristics(pnu, key) {
+// PNU 별 토지이용상황 (NED getLandCharacteristics) — 개별 캐시, 무자격 프록시
+async function fetchLandCharacteristics(pnu) {
   if (!pnu) return null;
   const cached = cacheGet('char:' + pnu);
   if (cached !== null) return cached;
-  const url = `/api/vworld/ned/getLandCharacteristics?` + new URLSearchParams({
-    key, pnu, format: 'json', domain: window.location.hostname || 'localhost',
+  const url = '/api/vworld/ned/getLandCharacteristics?' + new URLSearchParams({
+    pnu, format: 'json', domain: window.location.hostname || 'localhost',
   });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), VWORLD_API_TIMEOUT_MS);
   try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403 || res.status === 502 || res.status === 503 || res.status === 504) {
+        const err = new Error(`HTTP ${res.status}`);
+        err.vworldFatal = true;
+        err.vworldReason = 'unavailable';
+        throw err;
+      }
+      throw new Error(`HTTP ${res.status}`);
+    }
     const data = await res.json();
+    if (data && data.available === false) {
+      const err = new Error(vworldReasonText(data.reason));
+      err.vworldFatal = true;
+      err.vworldReason = data.reason || 'unavailable';
+      throw err;
+    }
     const root = data?.landCharacteristicss || data?.response;
     const resultCode = root?.resultCode || data?.response?.status;
     if (resultCode && resultCode !== 'OK' && resultCode !== 'NORMAL_SERVICE') {
+      const code = String(data?.response?.error?.code || resultCode).toUpperCase();
+      if (code === 'EXPIRE_KEY' || code === 'INVALID_KEY' || code === 'MISSING_KEY') {
+        const err = new Error(`${code}: ${data?.response?.error?.text || ''}`);
+        err.vworldFatal = true;
+        err.vworldReason = code === 'EXPIRE_KEY' ? 'expired' : (code === 'MISSING_KEY' ? 'missing' : 'invalid');
+        throw err;
+      }
       throw new Error(`${resultCode}: ${root?.resultMsg || ''}`);
     }
     const fields = root?.field || root?.fields?.field || [];
@@ -727,8 +1334,11 @@ async function fetchLandCharacteristics(pnu, key) {
     cacheSet('char:' + pnu, result);
     return result;
   } catch (e) {
-    console.warn(`[adjacent] getLandCharacteristics 실패 pnu=${pnu}:`, e.message);
+    if (e?.vworldFatal) throw e;
+    console.warn(`[adjacent] getLandCharacteristics 실패 pnu=${pnu}:`, e?.message || e);
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -751,7 +1361,7 @@ function featureVertices(feature) {
 function getTargetVertexSets() {
   if (_targetVertexSetsCache) return _targetVertexSetsCache;
   const sets = [];
-  Object.values(polygonsById).forEach(({polygon}) => {
+  Object.values(polygonsById).forEach(({ polygon }) => {
     const f = polygon && polygon.feature;
     if (!f) return;
     const verts = featureVertices(f);
@@ -762,13 +1372,11 @@ function getTargetVertexSets() {
   return sets;
 }
 
-// 후보 필지가 대상 필지들과 인접(공유 경계 또는 ≤maxMeters) 인지.
-// bbox 사전 필터로 대부분 후보를 빠르게 걸러 낸 뒤에만 꼭짓점 거리 계산.
 function isAdjacentToTargets(candidateFeature, maxMeters = ADJACENCY_MAX_METERS) {
   const candVerts = featureVertices(candidateFeature);
   if (candVerts.length === 0) return false;
   const candBounds = L.latLngBounds(candVerts);
-  const bufDeg = maxMeters / 111000; // 위경도 근사 — 빠른 사전 체크용
+  const bufDeg = maxMeters / 111000;
   const targetSets = getTargetVertexSets();
   for (const { verts, bounds } of targetSets) {
     const expanded = L.latLngBounds(
@@ -785,19 +1393,14 @@ function isAdjacentToTargets(candidateFeature, maxMeters = ADJACENCY_MAX_METERS)
   return false;
 }
 
-// WFS 속성만으로 '도로' 여부 판정 시도 (API 추가 호출 없이).
-// VWorld 버전·레이어에 따라 jibun 에 지목 suffix 가 붙는 경우와 숫자만 오는 경우가 있어
-// 후보 필드를 여러 개 체크한다.
 function detectRoadFromProps(props) {
   if (!props) return false;
   const jibun = String(props.jibun || '');
-  // "3도" "484-1도" 같이 한글 suffix 로 끝나면 '도' 만 허용 (도로/도시는 지목 아님)
   const suffixMatch = jibun.match(/([가-힣]+)$/);
   if (suffixMatch) {
     const suf = suffixMatch[1];
     if (suf === '도' || suf === '도로') return true;
   }
-  // 지목 코드 필드 (VWorld 레이어마다 이름 상이)
   const codeLike = String(
     props.jimok || props.JIMOK ||
     props.gosamjijok || props.GOSAMJIJOK ||
@@ -818,52 +1421,53 @@ function getViewBBoxString() {
   return `BOX(${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()})`;
 }
 
-async function loadRoadAdjacentByCadastral(key, cfg) {
+async function loadRoadAdjacentByCadastral(cfg) {
+  if (!vworldStatus.available) return;
   const bbox = getViewBBoxString() || getTargetBBoxString();
   if (!bbox) { alert('지도 준비 후 다시 시도해주세요'); return; }
   updateProgress(0, 1, `${cfg.label}: 화면 범위 필지 수집 중...`);
-  // 화면 범위는 매번 달라지므로 공유 캐시 대신 직접 조회 (지오메트리 포함)
-  const parcels = await wfsQuery({ geomFilter: bbox, size: '1000', crs: 'EPSG:4326' }, key);
+  const parcels = await wfsQuery({ geomFilter: bbox, size: '1000', crs: 'EPSG:4326' });
 
   const targetPnus = new Set();
-  Object.values(polygonsById).forEach(({polygon}) => {
+  Object.values(polygonsById).forEach(({ polygon }) => {
     const f = polygon && polygon.feature;
     if (f && f.properties && f.properties.pnu) targetPnus.add(f.properties.pnu);
   });
 
   updateProgress(0, 1, `${cfg.label}: 인접도 계산 중... (${parcels.length}필지)`);
 
-  // 1) 대상 제외 (인접 필터 없음 — 조회 영역 내 모든 도로 표시)
   const adjacentCandidates = parcels.filter(f => {
     if (!f.properties || !f.properties.pnu) return false;
     return !targetPnus.has(f.properties.pnu);
   });
-  console.info(`[road-adj] BBOX ${parcels.length} → 후보 ${adjacentCandidates.length}건 (인접 필터 제거)`);
+  console.info(`[road-adj] BBOX ${parcels.length} → 후보 ${adjacentCandidates.length}건`);
 
-  // 2) 속성 기반 '도' 매칭 먼저 시도 (API 호출 0회)
   const propMatched = adjacentCandidates.filter(f => detectRoadFromProps(f.properties));
   console.info(`[road-adj] 속성 기반 매칭 ${propMatched.length}건`);
 
   let matched = propMatched;
 
-  // 3) 속성만으로 매칭 실패 → 인접 후보에 한해서만 NED API 조회
-  //    (기존 로직은 BBOX 전체를 조회해 레이트리밋 에러 발생 → 지금은 수십건 이하)
   if (matched.length === 0 && adjacentCandidates.length > 0 && adjacentCandidates.length <= 80) {
     console.info('[road-adj] 속성 매칭 0건 → 후보 NED 조회로 폴백(≤80건)');
     const concurrency = 4;
     const q = [...adjacentCandidates];
     let done = 0;
+    let fatalError = null;
     const fallbackMatched = [];
     async function worker() {
-      while (q.length) {
+      while (q.length && !fatalError) {
         const f = q.shift();
         if (!f) break;
         const pnu = f.properties.pnu;
-        const info = await fetchLandCharacteristics(pnu, key);
-        const name = info?.ladUseSittnNm || '';
-        if (name && cfg.matchAny.some(kw => name.includes(kw))) {
-          f.properties._ladUseSittnNm = name;
-          fallbackMatched.push(f);
+        try {
+          const info = await fetchLandCharacteristics(pnu);
+          const name = info?.ladUseSittnNm || '';
+          if (name && cfg.matchAny.some(kw => name.includes(kw))) {
+            f.properties._ladUseSittnNm = name;
+            fallbackMatched.push(f);
+          }
+        } catch (err) {
+          if (err?.vworldFatal) { fatalError = err; break; }
         }
         done++;
         if (done % 5 === 0 || done === adjacentCandidates.length) {
@@ -872,12 +1476,12 @@ async function loadRoadAdjacentByCadastral(key, cfg) {
         }
       }
     }
-    await Promise.all(Array.from({length: concurrency}, worker));
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    if (fatalError) throw fatalError;
     matched = fallbackMatched;
   }
 
   if (matched.length === 0) {
-    // 진단: 첫 3건의 속성 키를 콘솔에 남겨 필드명 확인 용이
     if (parcels.length > 0) {
       console.info('[road-adj] 진단용 BBOX 샘플 속성:', parcels.slice(0, 3).map(f => f.properties));
     }
@@ -891,30 +1495,50 @@ async function loadRoadAdjacentByCadastral(key, cfg) {
   const capNote = parcels.length >= 1000 ? ' (화면이 넓어 일부 누락 가능 — 줌인 권장)' : '';
   updateProgress(1, 1, `${cfg.label}: ${matched.length}건 표시${capNote}`);
 
-  // 패닝/줌 시 화면 범위 재조회 (한 번만 부착)
   if (!_roadViewSync) {
     let _t = null;
-    _roadViewSync = () => { clearTimeout(_t); _t = setTimeout(() => {
-      if (adjacentLayerGroups['road']) loadRoadAdjacentByCadastral(key, cfg);
-    }, 600); };
+    _roadViewSync = () => {
+      clearTimeout(_t);
+      _t = setTimeout(() => {
+        if (adjacentLayerGroups['road'] && vworldStatus.available) {
+          loadRoadAdjacentByCadastral(cfg).catch(err => {
+            console.warn('[adjacent] 도로 화면 추적 조회 실패:', err?.message || err);
+          });
+        }
+      }, 600);
+    };
     map.on('moveend', _roadViewSync);
   }
 }
 
-async function loadAdjacentLayer(type, key) {
+async function loadAdjacentLayer(type) {
   const cfg = ADJ_LAYER_CONFIG[type];
   if (!cfg) return;
+  if (!vworldStatus.available) {
+    const cb = document.querySelector(`.layer-toggle[value="${type}"]`);
+    if (cb) cb.checked = false;
+    return;
+  }
   const bbox = getTargetBBoxString();
-  if (!bbox) { alert('필지 로드 완료 후 다시 시도해주세요'); return; }
+  if (!bbox) {
+    alert('필지 로드 완료 후 다시 시도해주세요');
+    const cb = document.querySelector(`.layer-toggle[value="${type}"]`);
+    if (cb) cb.checked = false;
+    return;
+  }
 
-  // 임시 (2026-04-23): 도로는 BBOX 전체 NED 조회가 레이트리밋 에러를 유발 →
-  // 지적도 jibun suffix 파싱 + 인접도(꼭짓점 거리 ≤15m) 기반으로 빠르게 식별.
-  // 원래 경로는 NED getLandCharacteristics 복구 후 되돌릴 것.
   if (type === 'road') {
-    try { await loadRoadAdjacentByCadastral(key, cfg); }
+    try { await loadRoadAdjacentByCadastral(cfg); }
     catch (e) {
       console.error('[adjacent] 도로 로드 실패:', e);
-      alert(`${cfg.label} 로드 실패: ${e.message}`);
+      if (e?.vworldFatal) {
+        applyVWorldAvailability({ available: false, reason: e.vworldReason || 'unavailable' });
+        updateProgress(1, 1, `${vworldReasonText(e.vworldReason)} · ${cfg.label} 조회 중단`, { tone: 'degraded', showRetry: true });
+      } else {
+        alert(`${cfg.label} 로드 실패: ${e.message}`);
+      }
+      const cb = document.querySelector(`.layer-toggle[value="${type}"]`);
+      if (cb) cb.checked = false;
     }
     return;
   }
@@ -931,10 +1555,10 @@ async function loadAdjacentLayer(type, key) {
 
   try {
     updateProgress(0, 1, `${cfg.label}: BBOX 필지 수집 중...`);
-    const parcels = await loadBBoxParcels(bbox, key);
+    const parcels = await loadBBoxParcels(bbox);
 
     const targetPnus = new Set();
-    Object.values(polygonsById).forEach(({polygon}) => {
+    Object.values(polygonsById).forEach(({ polygon }) => {
       const f = polygon.feature;
       if (f && f.properties && f.properties.pnu) targetPnus.add(f.properties.pnu);
     });
@@ -942,24 +1566,32 @@ async function loadAdjacentLayer(type, key) {
 
     const matched = [];
     let done = 0;
+    let fatalError = null;
     const concurrency = 4;
     const q = [...candidates];
     async function worker() {
-      while (q.length) {
+      while (q.length && !fatalError) {
         const f = q.shift();
         if (!f) break;
         const pnu = f.properties.pnu;
-        const info = await fetchLandCharacteristics(pnu, key);
-        const name = info?.ladUseSittnNm || '';
-        if (name && cfg.matchAny.some(kw => name.includes(kw))) {
-          f.properties._ladUseSittnNm = name;
-          matched.push(f);
+        try {
+          const info = await fetchLandCharacteristics(pnu);
+          const name = info?.ladUseSittnNm || '';
+          if (name && cfg.matchAny.some(kw => name.includes(kw))) {
+            f.properties._ladUseSittnNm = name;
+            matched.push(f);
+          }
+        } catch (err) {
+          if (err?.vworldFatal) { fatalError = err; break; }
         }
         done++;
-        if (done % 10 === 0) updateProgress(done, candidates.length, `${cfg.label}: ${done}/${candidates.length} 조회 (매칭 ${matched.length})`);
+        if (done % 10 === 0 || done === candidates.length) {
+          updateProgress(done, Math.max(candidates.length, 1), `${cfg.label}: ${done}/${candidates.length} 조회 (매칭 ${matched.length})`);
+        }
       }
     }
-    await Promise.all(Array.from({length: concurrency}, worker));
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    if (fatalError) throw fatalError;
 
     if (matched.length === 0) {
       updateProgress(1, 1, `${cfg.label}: 매칭 필지 없음`);
@@ -970,7 +1602,14 @@ async function loadAdjacentLayer(type, key) {
     updateProgress(1, 1, `${cfg.label}: ${matched.length}건 표시`);
   } catch (e) {
     console.error(`[adjacent] ${cfg.label} 로드 실패:`, e);
-    alert(`${cfg.label} 로드 실패: ${e.message}`);
+    if (e?.vworldFatal) {
+      applyVWorldAvailability({ available: false, reason: e.vworldReason || 'unavailable' });
+      updateProgress(1, 1, `${vworldReasonText(e.vworldReason)} · ${cfg.label} 조회 중단`, { tone: 'degraded', showRetry: true });
+    } else {
+      alert(`${cfg.label} 로드 실패: ${e.message}`);
+    }
+    const cb = document.querySelector(`.layer-toggle[value="${type}"]`);
+    if (cb) cb.checked = false;
   }
 }
 
@@ -986,7 +1625,6 @@ function styleForAdjLayer(type) {
   };
 }
 
-// 각 type 별 가장 최근 features 보관 — 스타일 재계산·3D 재적용 용
 const adjacentFeaturesByType = {};
 window.adjacentFeaturesByType = adjacentFeaturesByType;
 
@@ -998,29 +1636,23 @@ function renderAdjacentLayer(type, features, cfg) {
     const layer = L.geoJSON(f, { style });
     const p = f.properties || {};
     layer.bindPopup(
-      `<div class="popup-title">${cfg.label}</div>` +
-      `<div class="popup-row"><strong>지번</strong><span>${p.jibun || '-'}</span></div>` +
-      `<div class="popup-row"><strong>이용상황</strong><span>${p._ladUseSittnNm || '-'}</span></div>` +
-      (p.pnu ? `<div class="popup-row"><strong>PNU</strong><span style="font-family:monospace;font-size:11px">${p.pnu}</span></div>` : '')
+      `<div class="popup-title">${escapeHtml(cfg.label)}</div>` +
+      `<div class="popup-row"><strong>지번</strong><span>${escapeHtml(p.jibun || '-')}</span></div>` +
+      `<div class="popup-row"><strong>이용상황</strong><span>${escapeHtml(p._ladUseSittnNm || '-')}</span></div>` +
+      (p.pnu ? `<div class="popup-row"><strong>PNU</strong><span style="font-family:monospace;font-size:11px">${escapeHtml(p.pnu)}</span></div>` : '')
     );
     layer.addTo(group);
   });
   group.addTo(map);
-  // 대상 필지·라벨 위로 올리지 않고 밑에 깔리게
-  Object.values(polygonsById).forEach(({polygon, label}) => {
-    polygon.bringToFront();
-    if (label) label.setZIndexOffset(1000);
-  });
+  restackMapLayers();
   adjacentLayerGroups[type] = group;
   adjacentFeaturesByType[type] = features;
   updateLegendAdjVisibility();
-  // 3D 동기화 — Cesium 이 아직 초기화 전이어도 pending 큐에 들어감
   if (window.CesiumApp?.setAdjacentLayer) {
     window.CesiumApp.setAdjacentLayer(type, features, ADJ_LAYER_CONFIG[type]);
   }
 }
 
-// 이미 그려진 그룹의 모든 하위 레이어에 스타일 재적용
 function reapplyAdjLayerStyle(type) {
   const group = adjacentLayerGroups[type];
   const style = styleForAdjLayer(type);
@@ -1030,13 +1662,11 @@ function reapplyAdjLayerStyle(type) {
       else if (sub.eachLayer) sub.eachLayer(inner => inner.setStyle && inner.setStyle(style));
     });
   }
-  // 3D 도 동시에 갱신
   if (window.CesiumApp?.restyleAdjacentLayer) {
     window.CesiumApp.restyleAdjacentLayer(type, ADJ_LAYER_CONFIG[type]);
   }
 }
 
-// 사이드바 swatch + 범례 swatch 를 현재 색상으로 동기화
 function syncAdjSwatches(type) {
   const cfg = ADJ_LAYER_CONFIG[type];
   document.querySelectorAll(`.layer-swatch[data-type="${type}"], .legend-color[data-type="${type}"]`).forEach(el => {
@@ -1053,7 +1683,6 @@ function updateLegendAdjVisibility() {
   });
 }
 
-// 초기값 반영 + 이벤트 연결
 function setupAdjacentStyleControls() {
   Object.keys(ADJ_LAYER_CONFIG).forEach(type => {
     const cfg = ADJ_LAYER_CONFIG[type];
@@ -1083,27 +1712,27 @@ function setupAdjacentStyleControls() {
 
 function removeAdjacentLayer(type) {
   const g = adjacentLayerGroups[type];
-  if (g) {
+  if (g && map) {
     map.removeLayer(g);
     delete adjacentLayerGroups[type];
   }
   delete adjacentFeaturesByType[type];
-  if (type === 'road' && _roadViewSync) { map.off('moveend', _roadViewSync); _roadViewSync = null; }
+  if (type === 'road' && _roadViewSync && map) { map.off('moveend', _roadViewSync); _roadViewSync = null; }
   updateLegendAdjVisibility();
   if (window.CesiumApp?.clearAdjacentLayer) {
     window.CesiumApp.clearAdjacentLayer(type);
   }
 }
 
-function setupAdjacentLayers(key) {
+function setupAdjacentLayers() {
   setupAdjacentStyleControls();
   document.querySelectorAll('.layer-toggle').forEach(cb => {
     cb.addEventListener('change', async () => {
       const type = cb.value;
       if (cb.checked) {
         cb.disabled = true;
-        try { await loadAdjacentLayer(type, key); }
-        finally { cb.disabled = false; }
+        try { await loadAdjacentLayer(type); }
+        finally { cb.disabled = !vworldStatus.available; }
       } else {
         removeAdjacentLayer(type);
       }
@@ -1114,21 +1743,28 @@ function setupAdjacentLayers(key) {
 // ==================== 필지 목록 (사이드바) ====================
 function buildParcelList() {
   const container = document.getElementById('parcel-list');
+  if (!container) return;
   container.innerHTML = '';
-  window.PARCELS.forEach(p => {
+  const parcels = window.PARCELS || [];
+  parcels.forEach(p => {
+    const areaM2 = Number(p.area_m2) || 0;
+    const areaPyeong = p.area_pyeong != null ? (Number(p.area_pyeong) || 0) : Math.round(areaM2 * 0.3025);
     const item = document.createElement('div');
     item.className = 'parcel-item';
     item.dataset.no = p.no;
     item.innerHTML = `
-      <span class="parcel-no">${p.no}</span>
-      <span class="parcel-lot">${p.location} ${p.lot}</span>
-      <span class="parcel-meta">${p.area_pyeong.toLocaleString()}평</span>
+      <span class="parcel-no">${escapeHtml(p.no)}</span>
+      <span class="parcel-lot">${escapeHtml(p.location || '')} ${escapeHtml(p.lot || '')}</span>
+      <span class="parcel-meta">${areaPyeong.toLocaleString()}평</span>
     `;
     item.addEventListener('click', () => {
       const entry = polygonsById[p.no];
-      if (entry && entry.polygon) {
-        map.fitBounds(entry.polygon.getBounds(), { maxZoom: 18, padding: [40, 40] });
-        entry.polygon.openPopup();
+      if (entry && entry.polygon && map) {
+        userHasInteractedWithMap = true;
+        safeProgrammaticFitBounds(entry.polygon.getBounds(), { maxZoom: 18, padding: [40, 40] });
+        if (map.hasLayer(entry.polygon)) {
+          entry.polygon.openPopup();
+        }
         document.querySelectorAll('.parcel-item').forEach(el => el.classList.remove('active'));
         item.classList.add('active');
       }
@@ -1141,6 +1777,23 @@ function markParcelStatus(no, status) {
   const el = document.querySelector(`.parcel-item[data-no="${no}"]`);
   if (!el) return;
   el.classList.toggle('failed', status === 'failed');
+  el.classList.toggle('parcel-reference', status === 'fallback');
+  el.style.order = status === 'failed' ? '1' : '0';
+  if (status === 'fallback') {
+    el.dataset.source = 'fallback';
+    el.title = '보관 지도에서 판독한 위치 추정선 · 측량용 사용 불가';
+  } else if (status === 'cache') {
+    el.dataset.source = 'cache';
+    el.title = vworldStatus.available ? '' : '로컬 캐시 경계';
+  } else if (status === 'failed') {
+    el.dataset.source = 'none';
+    el.title = !vworldStatus.available
+      ? `${vworldReasonText(vworldStatus.reason)} — 경계 없음`
+      : '경계 조회 실패';
+  } else {
+    el.dataset.source = 'live';
+    el.title = '';
+  }
 }
 
 // ==================== 사이드바 섹션 접기/펴기 ====================
@@ -1160,50 +1813,65 @@ function setupCollapsibles() {
     title.addEventListener('click', () => {
       parent.classList.toggle('collapsed');
       collapsed[id] = parent.classList.contains('collapsed');
-      localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed));
+      try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed)); } catch {}
     });
   });
 }
 
 // ==================== 필터 ====================
+function isParcelVisibleByFilter(parcel) {
+  if (!parcel) return true;
+  const catEls = document.querySelectorAll('.filter-category');
+  const ownerEls = document.querySelectorAll('.filter-owner');
+  const activeCats = Array.from(catEls).filter(el => el.checked).map(el => el.value);
+  const activeOwners = Array.from(ownerEls).filter(el => el.checked).map(el => el.value);
+  const catOk = catEls.length === 0 || !parcel.category || activeCats.includes(parcel.category);
+  const ownerOk = ownerEls.length === 0 || !parcel.owner || activeOwners.includes(parcel.owner);
+  return catOk && ownerOk;
+}
+
+function applyParcelFilters() {
+  if (!map) return;
+  const labelsChecked = Boolean(document.getElementById('toggle-labels')?.checked);
+  Object.values(polygonsById).forEach(({ polygon, label, parcel }) => {
+    const visible = isParcelVisibleByFilter(parcel);
+    if (visible) {
+      if (polygon && !map.hasLayer(polygon)) polygon.addTo(map);
+      if (label) {
+        if (labelsChecked && !map.hasLayer(label)) label.addTo(map);
+        else if (!labelsChecked && map.hasLayer(label)) map.removeLayer(label);
+      }
+    } else {
+      if (polygon && map.hasLayer(polygon)) map.removeLayer(polygon);
+      if (label && map.hasLayer(label)) map.removeLayer(label);
+    }
+  });
+}
+
 function setupFilters() {
-  // 현재 PARCELS 에서 고유 카테고리·소유자 추출
-  const cats = [...new Set(window.PARCELS.map(p => p.category).filter(Boolean))];
-  const owners = [...new Set(window.PARCELS.map(p => p.owner).filter(Boolean))];
+  const parcels = window.PARCELS || [];
+  const cats = [...new Set(parcels.map(p => p.category).filter(Boolean))];
+  const owners = [...new Set(parcels.map(p => p.owner).filter(Boolean))];
 
   const catContainer = document.getElementById('filter-categories');
   const ownerContainer = document.getElementById('filter-owners');
   if (catContainer) {
     catContainer.innerHTML = cats.map(c =>
-      `<label><input type="checkbox" class="filter-category" value="${c}" checked /> ${c}</label>`
+      `<label><input type="checkbox" class="filter-category" value="${escapeHtml(c)}" checked /> ${escapeHtml(c)}</label>`
     ).join('');
   }
   if (ownerContainer) {
     ownerContainer.innerHTML = owners.map(o =>
-      `<label><input type="checkbox" class="filter-owner" value="${o}" checked /> ${o}</label>`
+      `<label><input type="checkbox" class="filter-owner" value="${escapeHtml(o)}" checked /> ${escapeHtml(o)}</label>`
     ).join('');
   }
 
-  const apply = () => {
-    const activeCats = Array.from(document.querySelectorAll('.filter-category:checked')).map(el => el.value);
-    const activeOwners = Array.from(document.querySelectorAll('.filter-owner:checked')).map(el => el.value);
-    Object.entries(polygonsById).forEach(([no, {polygon, label, parcel}]) => {
-      const visible = activeCats.includes(parcel.category) && activeOwners.includes(parcel.owner);
-      if (visible) {
-        polygon.addTo(map);
-        if (label && document.getElementById('toggle-labels').checked) label.addTo(map);
-      } else {
-        map.removeLayer(polygon);
-        if (label) map.removeLayer(label);
-      }
-    });
-  };
   document.querySelectorAll('.filter-category, .filter-owner').forEach(el => {
-    el.addEventListener('change', apply);
+    el.addEventListener('change', applyParcelFilters);
   });
 }
 
-// ==================== localStorage 캐시 (VWorld 쿼터 절약) ====================
+// ==================== localStorage 캐시 & 유효성 검증 ====================
 const CACHE_PREFIX = 'vw_v1:';
 function cacheGet(key) {
   try {
@@ -1228,56 +1896,173 @@ window.clearVWorldCache = function() {
   return n;
 };
 
-// ==================== VWorld API 호출 ====================
-// 공통 재시도 (transient "INCORRECT_KEY" 등 rate-limit 대응)
-async function fetchWithRetry(url, retries = 3, delay = 600) {
+function isValidGeoJsonFeature(feat) {
+  if (!feat || typeof feat !== 'object') return false;
+  const g = feat.geometry;
+  if (!g || typeof g !== 'object') return false;
+  if (g.type !== 'Polygon' && g.type !== 'MultiPolygon') return false;
+  if (!Array.isArray(g.coordinates) || g.coordinates.length === 0) return false;
+  return true;
+}
+
+function isValidGeocode(geo) {
+  return Boolean(
+    geo &&
+    typeof geo === 'object' &&
+    Number.isFinite(Number(geo.lng)) &&
+    Number.isFinite(Number(geo.lat))
+  );
+}
+
+function getCachedParcelPolygon(parcel) {
+  const address = typeof window.buildAddress === 'function' ? window.buildAddress(parcel) : '';
+  const cachedGeo = address ? cacheGet('geo:' + address) : null;
+  if (isValidGeocode(cachedGeo) && cachedGeo.pnu) {
+    const byPnu = cacheGet('poly:' + cachedGeo.pnu);
+    if (isValidGeoJsonFeature(byPnu)) return byPnu;
+  }
+  if (address) {
+    const byAddr = cacheGet('poly:' + address);
+    if (isValidGeoJsonFeature(byAddr)) return byAddr;
+  }
+  return null;
+}
+
+function getFallbackParcelFeature(parcel) {
+  if (!window.TwinlandFallback || typeof window.TwinlandFallback.get !== 'function') {
+    return null;
+  }
+  try {
+    const feat = window.TwinlandFallback.get(parcel);
+    return isValidGeoJsonFeature(feat) ? feat : null;
+  } catch (e) {
+    console.warn('[fallback] TwinlandFallback.get 오류:', e?.message || e);
+    return null;
+  }
+}
+
+// ==================== VWorld API 호출 (무자격 동일 출처 프록시) ====================
+function createVWorldError(message, opts = {}) {
+  const err = new Error(message);
+  if (opts.fatal) err.vworldFatal = true;
+  if (opts.reason) err.vworldReason = opts.reason;
+  if (opts.suspectKey) err.vworldSuspectKey = true;
+  return err;
+}
+
+function classifyVWorldErrorCode(code, text = '') {
+  const c = String(code || '').toUpperCase();
+  const t = String(text || '');
+  if (c === 'EXPIRE_KEY' || t.includes('만료')) return { fatal: true, reason: 'expired' };
+  if (c === 'MISSING_KEY' || t.includes('미설정')) return { fatal: true, reason: 'missing' };
+  if (c === 'INVALID_KEY' || c === 'AUTH_ERROR' || c === 'DOMAIN_ERROR') return { fatal: true, reason: 'invalid' };
+  if (c === 'SERVICE_UNAVAILABLE') return { fatal: true, reason: 'unavailable' };
+  if (c === 'INCORRECT_KEY') return { fatal: false, suspectKey: true, reason: 'invalid' };
+  return { fatal: false };
+}
+
+async function fetchWithRetry(url, opts = {}) {
+  const { retries = 1, delay = 500, signal = null } = opts;
   let lastErr;
+
   for (let i = 0; i <= retries; i++) {
+    if (signal?.aborted) throw createVWorldError('요청 취소됨');
+    const reqController = new AbortController();
+    const timer = setTimeout(() => reqController.abort(), VWORLD_API_TIMEOUT_MS);
+    const onOuterAbort = () => reqController.abort();
+    signal?.addEventListener('abort', onOuterAbort, { once: true });
+
     try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = await fetch(url, { signal: reqController.signal });
+      if (!res.ok) {
+        let body = null;
+        try { body = await res.json(); } catch {}
+        if (res.status === 401 || res.status === 403 || res.status === 502 || res.status === 503 || res.status === 504) {
+          const reason = body?.reason || (res.status === 401 || res.status === 403 ? 'invalid' : 'unavailable');
+          throw createVWorldError(body?.detail || `HTTP ${res.status}`, { fatal: true, reason });
+        }
+        throw createVWorldError(`HTTP ${res.status}`);
+      }
+
       const data = await res.json();
-      if (data.response.status === 'OK') return data;
-      const err = data.response.error;
-      // INCORRECT_KEY 는 transient rate-limit 증상으로 간주 → 재시도
-      if (err && (err.code === 'INCORRECT_KEY' || err.code === 'TIMEOUT')) {
-        lastErr = new Error(`${err.code}: ${err.text}`);
+      if (data && data.available === false) {
+        throw createVWorldError(vworldReasonText(data.reason), {
+          fatal: true,
+          reason: data.reason || 'unavailable',
+        });
+      }
+
+      const status = data?.response?.status;
+      if (status === 'OK') return data;
+      if (status === 'NOT_FOUND') {
+        throw createVWorldError('해당 지번 없음');
+      }
+
+      const err = data?.response?.error;
+      if (err) {
+        const cls = classifyVWorldErrorCode(err.code, err.text);
+        const msg = `${err.code}: ${err.text || ''}`;
+        if (cls.fatal) throw createVWorldError(msg, { fatal: true, reason: cls.reason });
+        if (err.code === 'INCORRECT_KEY' || err.code === 'TIMEOUT') {
+          lastErr = createVWorldError(msg, { suspectKey: cls.suspectKey, reason: cls.reason });
+        } else {
+          throw createVWorldError(msg);
+        }
       } else {
-        throw new Error(`${err?.code || data.response.status}: ${err?.text || ''}`);
+        throw createVWorldError(status || 'VWorld 응답 오류');
       }
     } catch (e) {
-      lastErr = e;
+      if (e?.vworldFatal) throw e;
+      if (signal?.aborted) throw e;
+      if (e?.name === 'AbortError') {
+        lastErr = createVWorldError('요청 시간 초과', { reason: 'unavailable' });
+      } else {
+        lastErr = e;
+      }
+      // NOT_FOUND 등 비재시도 오류는 즉시 반환
+      if (lastErr?.message === '해당 지번 없음') throw lastErr;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onOuterAbort);
     }
-    if (i < retries) await new Promise(r => setTimeout(r, delay * (i + 1)));
+
+    if (i < retries) {
+      await new Promise(r => setTimeout(r, delay * (i + 1)));
+    }
   }
   throw lastErr;
 }
 
-async function geocodeParcel(parcel, key) {
+async function geocodeParcel(parcel, signal) {
   const address = window.buildAddress(parcel);
   const cached = cacheGet('geo:' + address);
-  if (cached) { console.debug('[cache] geocode 적중:', address); return cached; }
-  const url = `/api/vworld/address?` + new URLSearchParams({
+  if (isValidGeocode(cached)) {
+    console.debug('[cache] geocode 적중:', address);
+    return { lng: Number(cached.lng), lat: Number(cached.lat), pnu: cached.pnu || null };
+  }
+  const url = '/api/vworld/address?' + new URLSearchParams({
     service: 'address',
     request: 'getcoord',
     version: '2.0',
     crs: 'epsg:4326',
-    address: address,
+    address,
     type: 'PARCEL',
     format: 'json',
     errorformat: 'json',
-    key: key,
   });
-  const data = await fetchWithRetry(url);
-  const pt = data.response.result.point;
+  const data = await fetchWithRetry(url, { signal });
+  const pt = data?.response?.result?.point;
+  if (!pt || !Number.isFinite(parseFloat(pt.x)) || !Number.isFinite(parseFloat(pt.y))) {
+    throw new Error('좌표 응답 없음');
+  }
   const pnu = data.response.refined?.structure?.level4LC || null;
   const result = { lng: parseFloat(pt.x), lat: parseFloat(pt.y), pnu };
   cacheSet('geo:' + address, result);
   return result;
 }
 
-async function wfsQuery(filterParams, key) {
-  const url = `/api/vworld/data?` + new URLSearchParams({
+async function wfsQuery(filterParams, signal) {
+  const url = '/api/vworld/data?' + new URLSearchParams({
     service: 'data',
     request: 'GetFeature',
     data: 'LP_PA_CBND_BUBUN',
@@ -1285,58 +2070,56 @@ async function wfsQuery(filterParams, key) {
     geometry: 'true',
     attribute: 'true',
     format: 'json',
-    key: key,
     domain: window.location.hostname || 'localhost',
   });
-  const data = await fetchWithRetry(url);
-  const fc = data.response.result.featureCollection;
-  return (fc && fc.features) ? fc.features : [];
+  const data = await fetchWithRetry(url, { signal });
+  const fc = data?.response?.result?.featureCollection;
+  return (fc && Array.isArray(fc.features)) ? fc.features : [];
 }
 
-// 3단계 fallback: PNU → POINT → BBOX(근처 폴리곤 중 소유 필지 번호 매칭)
-async function fetchParcelPolygon(geocoded, parcel, key) {
+// 3단계 fallback: PNU → POINT → BBOX(근처 폴리곤 중 지번 번호 매칭)
+async function fetchParcelPolygon(geocoded, parcel, signal) {
   const cacheKey = 'poly:' + (geocoded.pnu || window.buildAddress(parcel));
   const cached = cacheGet(cacheKey);
-  if (cached) { console.debug('[cache] polygon 적중:', parcel.lot); return cached; }
-  const feature = await _fetchParcelPolygonImpl(geocoded, parcel, key);
+  if (isValidGeoJsonFeature(cached)) {
+    console.debug('[cache] polygon 적중:', parcel.lot);
+    return cached;
+  }
+  const feature = await _fetchParcelPolygonImpl(geocoded, parcel, signal);
+  if (!isValidGeoJsonFeature(feature)) throw new Error('유효하지 않은 폴리곤');
   cacheSet(cacheKey, feature);
   return feature;
 }
 
-async function _fetchParcelPolygonImpl(geocoded, parcel, key) {
+async function _fetchParcelPolygonImpl(geocoded, parcel, signal) {
   const { lng, lat, pnu } = geocoded;
 
   // 1차: PNU attrFilter
   if (pnu) {
     try {
-      const feats = await wfsQuery({
-        attrFilter: `pnu:=:${pnu}`,
-        size: '1',
-      }, key);
+      const feats = await wfsQuery({ attrFilter: `pnu:=:${pnu}`, size: '1' }, signal);
       if (feats.length > 0) return feats[0];
-    } catch (e) { /* fall through */ }
+    } catch (e) {
+      if (e?.vworldFatal) throw e;
+    }
   }
 
   // 2차: POINT geomFilter
   try {
-    const feats = await wfsQuery({
-      geomFilter: `POINT(${lng} ${lat})`,
-      size: '1',
-    }, key);
+    const feats = await wfsQuery({ geomFilter: `POINT(${lng} ${lat})`, size: '1' }, signal);
     if (feats.length > 0) return feats[0];
-  } catch (e) { /* fall through */ }
+  } catch (e) {
+    if (e?.vworldFatal) throw e;
+  }
 
   // 3차: BBOX geomFilter (약 30m 반경) + 지번번호 매칭
   const d = 0.0003;
   const bbox = `BOX(${lng - d},${lat - d},${lng + d},${lat + d})`;
-  const feats = await wfsQuery({
-    geomFilter: bbox,
-    size: '30',
-  }, key);
+  const feats = await wfsQuery({ geomFilter: bbox, size: '30' }, signal);
   if (feats.length === 0) throw new Error('폴리곤 없음');
 
-  // 지번 문자열에서 본번·부번 추출 (예: "산205-3" → 산 205 3)
-  const lotMatch = parcel.lot.match(/^(산)?(\d+)(?:-(\d+))?$/);
+  const lotStr = String(parcel.lot || '');
+  const lotMatch = lotStr.match(/^(산)?(\d+)(?:-(\d+))?$/);
   if (lotMatch) {
     const [, san, jibun, bu] = lotMatch;
     const jibunNum = parseInt(jibun, 10);
@@ -1349,122 +2132,349 @@ async function _fetchParcelPolygonImpl(geocoded, parcel, key) {
           && parseInt(p.bubun || 0, 10) === buNum;
     });
     if (match) return match;
-    // feature 속성 이름이 다를 수 있으니 PNU 후미 비교로 시도
     const suffix = `${isSan ? '2' : '1'}${String(jibunNum).padStart(4, '0')}${String(buNum).padStart(4, '0')}`;
     const byPnu = feats.find(f => (f.properties?.pnu || '').endsWith(suffix));
     if (byPnu) return byPnu;
   }
-  // 마지막: 점에서 가장 가까운 폴리곤
   return feats[0];
 }
 
 // ==================== 전체 로드 ====================
-async function loadAllParcels(key) {
-  const total = window.PARCELS.length;
+async function loadAllParcels(opts = {}) {
+  const { vworldAvailable = false, vworldReason = 'unavailable' } = opts;
+
+  const runId = ++parcelLoadRunId;
+  if (activeLoadAbortController) {
+    activeLoadAbortController.abort();
+  }
+  activeLoadAbortController = new AbortController();
+  const signal = activeLoadAbortController.signal;
+
+  const parcels = window.PARCELS || [];
+  const total = parcels.length;
+
+  if (total === 0) {
+    updateParcelCounter(0, 0);
+    const msg = vworldAvailable
+      ? '등록된 필지 없음'
+      : `${vworldReasonText(vworldReason)} · 등록된 필지 없음`;
+    updateProgress(1, 1, msg, {
+      tone: vworldAvailable ? 'normal' : 'degraded',
+      showRetry: !vworldAvailable,
+    });
+    return;
+  }
+
   let done = 0;
   let success = 0;
+  let liveCount = 0;
+  let cacheCount = 0;
+  let fallbackCount = 0;
   const allBounds = [];
 
-  updateProgress(0, total, '필지 로드 시작...');
+  // VWorld 중단 시: API 폭격 없이 로컬 캐시 + TwinlandFallback 만 즉시 동기 로드
+  if (!vworldAvailable) {
+    for (const parcel of parcels) {
+      if (runId !== parcelLoadRunId) return;
+      const cachedFeat = getCachedParcelPolygon(parcel);
+      if (cachedFeat) {
+        if (renderParcel(parcel, cachedFeat, allBounds, { source: 'cache' })) {
+          success++;
+          cacheCount++;
+        }
+      } else {
+        const fbFeat = getFallbackParcelFeature(parcel);
+        if (fbFeat && renderParcel(parcel, fbFeat, allBounds, { source: 'fallback' })) {
+          success++;
+          fallbackCount++;
+        } else {
+          markParcelStatus(parcel.no, 'failed');
+        }
+      }
+      done++;
+    }
 
-  // 동시 2개씩 (VWorld 레이트리밋 고려)
+    finalizeParcelLoad({
+      total,
+      success,
+      liveCount,
+      cacheCount,
+      fallbackCount,
+      allBounds,
+      vworldAvailable: false,
+      vworldReason,
+    });
+    return;
+  }
+
+  // VWorld 가용 시: 캐시 우선 → 미적중 건만 제한 동시성으로 VWorld 조회 (치명 오류 시 즉시 차단)
+  updateProgress(0, total, '필지 경계 로드 중...', { tone: 'normal', showRetry: false });
+
+  let circuitTripped = false;
+  let circuitReason = vworldReason;
+  let consecutiveKeySuspects = 0;
+
+  const queue = [...parcels];
   const concurrency = 2;
-  const queue = [...window.PARCELS];
 
   async function worker() {
     while (queue.length > 0) {
+      if (runId !== parcelLoadRunId) return;
       const parcel = queue.shift();
       if (!parcel) break;
-      try {
-        const pt = await geocodeParcel(parcel, key);
-        const feature = await fetchParcelPolygon(pt, parcel, key);
-        renderParcel(parcel, feature, allBounds);
-        success++;
-      } catch (e) {
-        console.warn(`필지 ${parcel.no} (${parcel.lot}) 실패:`, e.message);
-        markParcelStatus(parcel.no, 'failed');
+
+      // 1) 기존 유효 로컬 캐시 적중 시 즉시 사용 (API 호출 0회)
+      const cachedFeat = getCachedParcelPolygon(parcel);
+      if (cachedFeat) {
+        if (renderParcel(parcel, cachedFeat, allBounds, { source: 'cache' })) {
+          success++;
+          cacheCount++;
+        }
+        done++;
+        updateParcelCounter(success, total);
+        updateProgress(done, total, `로드 중 ${done}/${total} (표시 ${success})`);
+        continue;
       }
+
+      // 2) 서킷 브레이커 작동 후에는 추가 VWorld 호출 금지 → 참고 경계만 확인
+      if (circuitTripped) {
+        const fbFeat = getFallbackParcelFeature(parcel);
+        if (fbFeat && renderParcel(parcel, fbFeat, allBounds, { source: 'fallback' })) {
+          success++;
+          fallbackCount++;
+        } else {
+          markParcelStatus(parcel.no, 'failed');
+        }
+        done++;
+        continue;
+      }
+
+      // 3) 실시간 VWorld 지오코딩 + WFS 폴리곤 조회
+      try {
+        const pt = await geocodeParcel(parcel, signal);
+        const feature = await fetchParcelPolygon(pt, parcel, signal);
+        if (runId !== parcelLoadRunId) return;
+        if (renderParcel(parcel, feature, allBounds, { source: 'live' })) {
+          success++;
+          liveCount++;
+          consecutiveKeySuspects = 0;
+        }
+      } catch (e) {
+        if (runId !== parcelLoadRunId) return;
+        console.warn(`필지 ${parcel.no} (${parcel.lot}) 실패:`, e?.message || e);
+
+        if (e?.vworldFatal) {
+          circuitTripped = true;
+          circuitReason = e.vworldReason || 'unavailable';
+          activeLoadAbortController?.abort();
+        } else if (e?.vworldSuspectKey) {
+          consecutiveKeySuspects++;
+          if (consecutiveKeySuspects >= 2) {
+            circuitTripped = true;
+            circuitReason = e.vworldReason || 'invalid';
+            activeLoadAbortController?.abort();
+          }
+        }
+
+        // 실시간 실패 시 오프라인 참고 경계가 있으면 표시 (가짜 도형 생성 금지)
+        const fbFeat = getFallbackParcelFeature(parcel);
+        if (fbFeat && renderParcel(parcel, fbFeat, allBounds, { source: 'fallback' })) {
+          success++;
+          fallbackCount++;
+        } else {
+          markParcelStatus(parcel.no, 'failed');
+        }
+      }
+
       done++;
-      updateProgress(done, total, `로드 중 ${done}/${total} (성공 ${success})`);
+      updateParcelCounter(success, total);
+      if (!circuitTripped) {
+        updateProgress(done, total, `로드 중 ${done}/${total} (표시 ${success})`);
+      }
     }
   }
 
-  await Promise.all(Array.from({length: concurrency}, () => worker()));
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  if (runId !== parcelLoadRunId) return;
 
-  updateProgress(total, total, `완료: ${success}/${total}필지 표시됨`);
-  document.getElementById('count').textContent = `(${success}/${total})`;
+  if (circuitTripped) {
+    applyVWorldAvailability({ available: false, reason: circuitReason });
+  }
 
-  // 저장된 스타일(단일색 등) 최종 반영
+  finalizeParcelLoad({
+    total,
+    success,
+    liveCount,
+    cacheCount,
+    fallbackCount,
+    allBounds,
+    vworldAvailable: !circuitTripped,
+    vworldReason: circuitTripped ? circuitReason : 'ok',
+  });
+}
+
+function finalizeParcelLoad({
+  total,
+  success,
+  liveCount,
+  cacheCount,
+  fallbackCount,
+  allBounds,
+  vworldAvailable,
+  vworldReason,
+}) {
+  updateParcelCounter(success, total);
   applyLeafletParcelStyle();
+  applyParcelFilters();
+  restackMapLayers();
 
-  if (allBounds.length > 0) {
-    const bounds = L.latLngBounds(allBounds.flat());
-    map.fitBounds(bounds, { padding: [40, 40] });
+  if (vworldAvailable) {
+    const refSuffix = fallbackCount > 0 ? ` (참고 ${fallbackCount})` : '';
+    const nextTone = statusState.tone === 'error'
+      ? 'error'
+      : (statusState.basemapNotice ? 'degraded' : 'normal');
+    updateProgress(total, total, `완료: ${success}/${total}필지 표시됨${refSuffix}`, {
+      tone: nextTone,
+      showRetry: Boolean(statusState.basemapNotice),
+    });
+  } else {
+    const reasonLabel = vworldReasonText(vworldReason);
+    let summary;
+    if (success > 0) {
+      const refKind = fallbackCount > 0 && cacheCount === 0
+        ? '참고 경계'
+        : (cacheCount > 0 && fallbackCount === 0 ? '캐시 경계' : '참고·캐시 경계');
+      summary = document.documentElement.lang === 'en' ? `Offline outlines · ${success}/${total}` : `${reasonLabel} · ${refKind.replace(' 경계', '')} ${success}/${total}`;
+    } else {
+      summary = `${reasonLabel} · 지적 경계 조회 불가`;
+    }
+    updateProgress(success > 0 ? success : 0, total, summary, {
+      tone: statusState.tone === 'error' ? 'error' : 'degraded',
+      showRetry: true,
+      vworldDetail: `${reasonLabel} — VWorld 전용 레이어 비활성화됨`,
+    });
+  }
+
+  // 사용자가 지도를 이미 이동/줌했으면 화면을 강제로 되돌리지 않음
+  if (allBounds.length > 0 && !userHasInteractedWithMap && !hasAutoFittedInitial) {
+    const merged = mergeBounds(allBounds);
+    if (merged) {
+      hasAutoFittedInitial = true;
+      safeProgrammaticFitBounds(merged, { padding: [40, 40] });
+    }
   }
 }
 
-function updateProgress(done, total, text) {
-  document.getElementById('progress-text').textContent = text;
-  document.getElementById('progress-bar-fill').style.width = `${(done/total)*100}%`;
-}
-
 // ==================== 렌더링 ====================
-function renderParcel(parcel, feature, allBounds) {
+function renderParcel(parcel, feature, allBounds, opts = {}) {
+  if (!map || !parcel || !isValidGeoJsonFeature(feature)) return false;
+  const source = opts.source || 'live';
+
+  // 재시도 시 중복 폴리곤/라벨 방지
+  const prev = polygonsById[parcel.no];
+  if (prev) {
+    if (prev.polygon && map.hasLayer(prev.polygon)) map.removeLayer(prev.polygon);
+    if (prev.label && map.hasLayer(prev.label)) map.removeLayer(prev.label);
+  }
+
   // 3D 뷰에서도 재사용할 수 있게 Cesium 에 등록
-  if (window.CesiumApp) window.CesiumApp.register(parcel, feature);
+  if (window.CesiumApp && typeof window.CesiumApp.register === 'function') {
+    window.CesiumApp.register(parcel, feature);
+  }
 
   const color = parcelColorFor(parcel);
-
   const geojson = L.geoJSON(feature, {
     style: {
-      color: color,
+      color,
       weight: leafletParcelStyle.outline ? leafletParcelStyle.outlineWidth : 0,
       opacity: leafletParcelStyle.outline ? 0.95 : 0,
       fillColor: color,
       fillOpacity: leafletParcelStyle.fill ? leafletParcelStyle.alpha : 0,
-    }
+    },
   });
 
-  const polygon = geojson.getLayers()[0];
-  polygon.bindPopup(buildPopup(parcel, feature));
+  const layers = geojson.getLayers();
+  const polygon = layers[0];
+  if (!polygon || typeof polygon.getBounds !== 'function') return false;
+  if (!polygon.feature) polygon.feature = feature;
+
+  polygon.bindPopup(buildPopup(parcel, feature, source));
   polygon.on('click', () => {
     document.querySelectorAll('.parcel-item').forEach(el => el.classList.remove('active'));
     const li = document.querySelector(`.parcel-item[data-no="${parcel.no}"]`);
     if (li) li.classList.add('active');
   });
-  polygon.addTo(map);
 
-  // 지번 라벨 (중심점에)
-  const center = polygon.getBounds().getCenter();
+  const visible = isParcelVisibleByFilter(parcel);
+  if (visible) {
+    polygon.addTo(map);
+  }
+
+  // 지번 라벨 (폴리곤 중심점)
+  const bounds = polygon.getBounds();
+  if (!bounds || !bounds.isValid()) return false;
+  const center = bounds.getCenter();
   const label = L.marker(center, {
     icon: L.divIcon({
-      className: 'parcel-label',
-      html: `${parcel.lot}`,
+      className: source === 'fallback' ? 'parcel-label parcel-label-ref' : 'parcel-label',
+      html: escapeHtml(parcel.lot || ''),
       iconSize: [60, 16],
       iconAnchor: [30, 8],
     }),
     interactive: false,
   });
-  if (document.getElementById('toggle-labels').checked) {
+  if (visible && document.getElementById('toggle-labels')?.checked) {
     label.addTo(map);
   }
 
-  polygonsById[parcel.no] = { polygon, label, parcel };
-  allBounds.push(polygon.getBounds());
-  resolvedParcels.push(parcel);
+  polygonsById[parcel.no] = { polygon, label, parcel, source };
+  allBounds.push(bounds);
+
+  const existingIdx = resolvedParcels.findIndex(p => p.no === parcel.no);
+  if (existingIdx >= 0) resolvedParcels[existingIdx] = parcel;
+  else resolvedParcels.push(parcel);
+
+  markParcelStatus(parcel.no, source);
+  _adjBBoxCached = null;
+  _targetVertexSetsCache = null;
+  return true;
 }
 
-function buildPopup(parcel, feature) {
+function buildPopup(parcel, feature, source = 'live') {
   const props = feature.properties || {};
+  const areaM2 = Number(parcel.area_m2) || 0;
+  const areaPyeong = parcel.area_pyeong != null ? (Number(parcel.area_pyeong) || 0) : Math.round(areaM2 * 0.3025);
+  const memoHtml = parcel.memo ? ` <small>(${escapeHtml(parcel.memo)})</small>` : '';
+
+  let sourceRow = '';
+  if (source === 'fallback') {
+    sourceRow = '<div class="popup-row"><strong>출처</strong><span>보관 지도에서 판독한 위치 추정선 · 측량용 사용 불가</span></div>';
+  } else if (source === 'cache' && !vworldStatus.available) {
+    sourceRow = '<div class="popup-row"><strong>경계 출처</strong><span>로컬 캐시 경계 (오프라인)</span></div>';
+  }
+
   return `
-    <div class="popup-title">${parcel.location} ${parcel.lot}</div>
-    <div class="popup-row"><strong>No.</strong><span>${parcel.no}</span></div>
-    <div class="popup-row"><strong>지목</strong><span>${parcel.category}</span></div>
-    <div class="popup-row"><strong>면적</strong><span>${parcel.area_m2.toLocaleString()}㎡ (${parcel.area_pyeong.toLocaleString()}평)</span></div>
-    <div class="popup-row"><strong>소유자</strong><span>${parcel.owner} <small>(${parcel.memo})</small></span></div>
-    ${props.pnu ? `<div class="popup-row"><strong>PNU</strong><span style="font-family:monospace;font-size:11px">${props.pnu}</span></div>` : ''}
+    <div class="popup-title">${escapeHtml(parcel.location || '')} ${escapeHtml(parcel.lot || '')}</div>
+    <div class="popup-row"><strong>No.</strong><span>${escapeHtml(parcel.no)}</span></div>
+    <div class="popup-row"><strong>지목</strong><span>${escapeHtml(parcel.category || '—')}</span></div>
+    <div class="popup-row"><strong>면적</strong><span>${areaM2.toLocaleString()}㎡ (${areaPyeong.toLocaleString()}평)</span></div>
+    <div class="popup-row"><strong>소유자</strong><span>${escapeHtml(parcel.owner || '—')}${memoHtml}</span></div>
+    ${props.pnu ? `<div class="popup-row"><strong>PNU</strong><span style="font-family:monospace;font-size:11px">${escapeHtml(props.pnu)}</span></div>` : ''}
+    ${sourceRow}
   `;
 }
+
+// 외부 점검·연동용 헬퍼
+window.TwinlandMap = {
+  switchBasemap,
+  recheckAndRetry,
+  getStatus: () => ({
+    ...vworldStatus,
+    basemap: currentBaseLayerName,
+    failedBasemaps: Array.from(failedBasemaps),
+    parcelCount: Object.keys(polygonsById).length,
+  }),
+};
 
 // ==================== 시작 ====================
 document.addEventListener('DOMContentLoaded', init);

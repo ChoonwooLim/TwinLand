@@ -1,0 +1,474 @@
+/* TwinLand Shared Map Shell — Scoped UI, Hanam Virtual-Study Mode, Mobile & Accessibility */
+
+:root {
+  --map-shell-bg: rgba(10, 18, 14, 0.9);
+  --map-shell-bg-soft: rgba(18, 30, 24, 0.92);
+  --map-shell-border: rgba(120, 200, 160, 0.34);
+  --map-shell-text: #eaf5ee;
+  --map-shell-muted: rgba(234, 245, 238, 0.78);
+  --map-shell-accent: #4cc99e;
+  --map-shell-accent-bg: rgba(76, 201, 158, 0.16);
+  --map-shell-warn-bg: rgba(46, 34, 12, 0.92);
+  --map-shell-warn-border: rgba(245, 190, 75, 0.48);
+  --map-shell-warn-text: #ffe5a3;
+  --map-shell-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --map-shell-focus: #6ae0b6;
+  --map-shell-halo-bg: rgba(76, 201, 158, 0.24);
+  --map-shell-halo-border: rgba(76, 201, 158, 0.72);
+  --map-shell-pin-core: #4cc99e;
+  --map-shell-pin-ring: #ffffff;
+  --map-shell-pin-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* Refined Walnut / Ivory / Gold editorial tokens for ?theme=apart (apart.css loaded after can override freely) */
+html[data-theme="apart"] {
+  --map-shell-bg: rgba(250, 244, 233, 0.95);
+  --map-shell-bg-soft: rgba(245, 236, 222, 0.96);
+  --map-shell-border: rgba(165, 102, 50, 0.34);
+  --map-shell-text: #352318;
+  --map-shell-muted: #775d4b;
+  --map-shell-accent: #a56632;
+  --map-shell-accent-bg: rgba(165, 102, 50, 0.12);
+  --map-shell-warn-bg: rgba(251, 242, 226, 0.97);
+  --map-shell-warn-border: rgba(165, 102, 50, 0.44);
+  --map-shell-warn-text: #6e4314;
+  --map-shell-shadow: 0 10px 28px rgba(43, 28, 18, 0.18);
+  --map-shell-focus: #a56632;
+  --map-shell-halo-bg: rgba(242, 191, 129, 0.28);
+  --map-shell-halo-border: rgba(224, 155, 62, 0.86);
+  --map-shell-pin-core: #d48b33;
+  --map-shell-pin-ring: #fffdf8;
+  --map-shell-pin-shadow: 0 2px 10px rgba(43, 28, 18, 0.52);
+}
+
+/* Apart header already explains Hanam virtual plan; site switching happens via parent only */
+html[data-theme="apart"] .map-shell-notice,
+html[data-theme="apart"] .map-shell-pill {
+  display: none !important;
+}
+
+/* Editorial refinement for Apart status banners & fatal fallback cards */
+html[data-theme="apart"] .map-shell-status,
+html[data-theme="apart"] .map-shell-fatal-card {
+  border-radius: 6px;
+  border-color: var(--apart-border, #cbb89e);
+  background: var(--map-shell-bg);
+  color: var(--map-shell-text);
+  box-shadow: 0 8px 24px rgba(43, 28, 18, 0.16);
+}
+
+html[data-theme="apart"] .map-shell-status[data-level="warn"] {
+  background: var(--map-shell-warn-bg);
+  border-color: var(--map-shell-warn-border);
+  color: var(--map-shell-warn-text);
+}
+
+html[data-theme="apart"] .map-shell-icon-btn:hover {
+  background: rgba(57, 38, 25, 0.08);
+  color: #352318;
+}
+
+/* Ensure overlay anchors to <main> on desktop and mobile alike */
+main {
+  position: relative;
+}
+
+/* ==================== Key Modal Header Close Button ==================== */
+.key-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.key-modal-header h2 {
+  margin: 0;
+}
+
+/* ==================== Hanam Site Isolation (Avoid Yeoju UI Conflicts) ==================== */
+html[data-site="hanam"] #sidebar,
+html[data-site="hanam"] #mobile-sidebar-fab,
+html[data-site="hanam"] #mobile-sidebar-backdrop,
+html[data-site="hanam"] #open-landinfo,
+html[data-site="hanam"] #open-newproject,
+html[data-site="hanam"] #open-projects,
+html[data-site="hanam"] #open-editor,
+html[data-site="hanam"] #reset-key,
+html[data-site="hanam"] #progress,
+html[data-site="hanam"] #legend-toggle,
+html[data-site="hanam"] #legend {
+  display: none !important;
+}
+
+html[data-site="hanam"] #map,
+html[data-site="hanam"] #cesium-container {
+  width: 100%;
+}
+
+/* ==================== Overlay Host (Non-Blocking Over Map & 3D) ==================== */
+.map-shell-overlay {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 650;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100% - 112px));
+  width: max-content;
+  pointer-events: none;
+}
+
+.map-shell-overlay:empty {
+  display: none;
+}
+
+/* Offset overlay right of sidebar on standalone desktop when sidebar is visible */
+@media (min-width: 769px) {
+  html:not([data-site="hanam"]):not([data-theme="apart"]) .map-shell-overlay {
+    left: calc(50% + 145px);
+    max-width: min(520px, calc(100% - 402px));
+  }
+}
+
+/* ==================== Hanam Virtual Study Notice Card ==================== */
+.map-shell-notice {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 9px 12px 9px 14px;
+  border-radius: 12px;
+  background: var(--map-shell-bg);
+  border: 1px solid var(--map-shell-border);
+  box-shadow: var(--map-shell-shadow);
+  color: var(--map-shell-text);
+  backdrop-filter: blur(12px) saturate(1.15);
+  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  font-size: 12.5px;
+  line-height: 1.45;
+  max-width: 100%;
+}
+
+.map-shell-notice-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.map-shell-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--map-shell-accent-bg);
+  border: 1px solid var(--map-shell-border);
+  color: var(--map-shell-accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.map-shell-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--map-shell-accent);
+  flex-shrink: 0;
+}
+
+.map-shell-site-name {
+  font-weight: 700;
+  color: var(--map-shell-text);
+  white-space: nowrap;
+}
+
+.map-shell-notice-text {
+  color: var(--map-shell-muted);
+  font-size: 12px;
+}
+
+.map-shell-notice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.map-shell-btn {
+  appearance: none;
+  border: 1px solid var(--map-shell-border);
+  background: var(--map-shell-accent-bg);
+  color: var(--map-shell-text);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.map-shell-btn:hover {
+  border-color: var(--map-shell-accent);
+  transform: translateY(-1px);
+}
+
+.map-shell-btn:focus-visible,
+.map-shell-icon-btn:focus-visible,
+.map-shell-pill:focus-visible {
+  outline: 2px solid var(--map-shell-focus);
+  outline-offset: 2px;
+}
+
+.map-shell-icon-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--map-shell-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.map-shell-icon-btn:hover {
+  background: var(--map-shell-accent-bg);
+  color: var(--map-shell-text);
+}
+
+/* Collapsed pill when user dismisses the notice card on Hanam */
+.map-shell-pill {
+  pointer-events: auto;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--map-shell-bg);
+  border: 1px solid var(--map-shell-border);
+  box-shadow: var(--map-shell-shadow);
+  color: var(--map-shell-text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.map-shell-pill:hover {
+  border-color: var(--map-shell-accent);
+}
+
+/* ==================== Graceful Availability / Status Banner ==================== */
+.map-shell-status {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 13px;
+  border-radius: 10px;
+  background: var(--map-shell-bg-soft);
+  border: 1px solid var(--map-shell-border);
+  box-shadow: var(--map-shell-shadow);
+  color: var(--map-shell-text);
+  font-size: 12px;
+  line-height: 1.4;
+  max-width: 100%;
+}
+
+.map-shell-status[data-level="warn"] {
+  background: var(--map-shell-warn-bg);
+  border-color: var(--map-shell-warn-border);
+  color: var(--map-shell-warn-text);
+}
+
+.map-shell-status-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Fallback surface inside #map if Leaflet fails to load */
+.map-shell-fatal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+  color: var(--map-shell-text);
+  background: var(--map-shell-bg-soft);
+}
+
+.map-shell-fatal-card {
+  max-width: 380px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--map-shell-border);
+  background: var(--map-shell-bg);
+  box-shadow: var(--map-shell-shadow);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* ==================== Discreet Hanam Map Marker (No External PNG Needed) ==================== */
+.map-shell-site-marker {
+  background: transparent;
+  border: none;
+}
+
+.map-shell-marker-pin {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-shell-marker-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--map-shell-halo-bg);
+  border: 1.5px solid var(--map-shell-halo-border);
+  animation: mapShellPulse 2.4s ease-out infinite;
+}
+
+.map-shell-marker-core {
+  position: relative;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--map-shell-pin-core);
+  border: 2px solid var(--map-shell-pin-ring);
+  box-shadow: var(--map-shell-pin-shadow);
+}
+
+html[data-theme="apart"] .map-shell-marker-core {
+  box-shadow: 0 0 0 1px rgba(57, 38, 25, 0.55), var(--map-shell-pin-shadow);
+}
+
+.map-shell-marker-tag {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 4px);
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--map-shell-bg);
+  border: 1px solid var(--map-shell-border);
+  color: var(--map-shell-text);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+html[data-theme="apart"] .map-shell-marker-tag {
+  background: rgba(57, 38, 25, 0.94);
+  border-color: rgba(242, 191, 129, 0.55);
+  color: #faf4e9;
+  box-shadow: 0 4px 12px rgba(27, 17, 10, 0.38);
+}
+
+.map-shell-popup-note {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--map-shell-muted);
+}
+
+@keyframes mapShellPulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.9;
+  }
+  70% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+/* Preserve attribution readability above background */
+.leaflet-control-attribution {
+  max-width: calc(100vw - 24px);
+  white-space: normal;
+  line-height: 1.3;
+  z-index: 450;
+}
+
+/* ==================== Mobile Adjustments (<= 768px) ==================== */
+@media (max-width: 768px) {
+  .map-shell-overlay {
+    top: 10px;
+    left: 54px;
+    right: 10px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    align-items: flex-start;
+  }
+
+  .map-shell-notice {
+    padding: 8px 10px;
+    border-radius: 10px;
+    font-size: 12px;
+    gap: 6px 8px;
+  }
+
+  .map-shell-notice-text {
+    font-size: 11.5px;
+  }
+
+  .map-shell-btn {
+    padding: 5px 9px;
+    font-size: 11.5px;
+    min-height: 30px;
+  }
+
+  .map-shell-icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+@media (max-width: 420px) {
+  .map-shell-overlay {
+    left: 50px;
+    right: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-shell-marker-halo {
+    animation: none;
+  }
+  .map-shell-btn,
+  .map-shell-icon-btn {
+    transition: none;
+  }
+}
