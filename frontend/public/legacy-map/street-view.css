@@ -68,6 +68,11 @@
 }
 
 /* ==================== Picking Mode Crosshair Cursor ==================== */
+/* Keep mobile map shortcuts clear of the Street View panel and its links. */
+body.sv-picking #mobile-sidebar-fab {
+  display: none !important;
+}
+
 body.sv-picking #map,
 body.sv-picking #map .leaflet-grab,
 body.sv-picking #map .leaflet-interactive,
