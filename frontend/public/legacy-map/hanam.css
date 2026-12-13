@@ -1,0 +1,1192 @@
+/* ==========================================================================
+   Twinverse Apart — Hanam Deokpung-dong · Oncheon 2 Standalone Map UI
+   Palette: Warm Ivory (#faf4e9) · Antique Gold (#c18b4d) · Dark Walnut (#39251b)
+   Loaded after vendor/leaflet/leaflet.css, street-view.css, and hanam-lots.css.
+   ========================================================================== */
+
+html[data-theme="apart"] {
+  /* Primary Hanam Luxury Editorial Tokens */
+  --hanam-ivory:         #faf4e9;
+  --hanam-ivory-pure:    #fffdf8;
+  --hanam-cream:         #f4eadb;
+  --hanam-cream-hover:   #ece0cc;
+  --hanam-cream-deep:    #e5d5bc;
+
+  --hanam-walnut:        #39251b;
+  --hanam-walnut-deep:   #281811;
+  --hanam-walnut-hover:  #4c3224;
+  --hanam-ink-soft:      #573e30;
+  --hanam-muted:         #755b49;
+
+  --hanam-gold:          #c18b4d;
+  --hanam-gold-light:    #dfb983;
+  --hanam-gold-deep:     #99662d;
+  --hanam-gold-soft:     rgba(193, 139, 77, 0.14);
+  --hanam-gold-border:   rgba(193, 139, 77, 0.48);
+
+  --hanam-border:        #cfbc9f;
+  --hanam-border-soft:   #e2d4be;
+
+  --hanam-shadow-sm:     0 2px 8px rgba(57, 37, 27, 0.09);
+  --hanam-shadow-md:     0 10px 26px rgba(40, 24, 17, 0.18);
+
+  --hanam-font-sans:     'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  --hanam-font-serif:    'Noto Serif KR', 'Nanum Myeongjo', 'Batang', Georgia, serif;
+
+  --ctrl-h:              30px;
+
+  /* Align shared tokens consumed by street-view.css & hanam-lots.css */
+  --apart-ivory:         var(--hanam-ivory);
+  --apart-ivory-pure:    var(--hanam-ivory-pure);
+  --apart-cream:         var(--hanam-cream);
+  --apart-cream-hover:   var(--hanam-cream-hover);
+  --apart-cream-deep:    var(--hanam-cream-deep);
+  --apart-border:        var(--hanam-border);
+  --apart-border-soft:   var(--hanam-border-soft);
+  --apart-walnut:        var(--hanam-walnut);
+  --apart-walnut-deep:   var(--hanam-walnut-deep);
+  --apart-walnut-hover:  var(--hanam-walnut-hover);
+  --apart-espresso:      var(--hanam-walnut);
+  --apart-espresso-soft: var(--hanam-ink-soft);
+  --apart-muted:         var(--hanam-muted);
+  --apart-bronze:        var(--hanam-gold-deep);
+  --apart-gold:          var(--hanam-gold);
+  --apart-warn-bg:       #fbf2e2;
+  --apart-warn:          #844e16;
+  --apart-font-sans:     var(--hanam-font-sans);
+  --apart-font-serif:    var(--hanam-font-serif);
+
+  color-scheme: light;
+}
+
+/* ==================== Base & Full-Viewport Flex Shell (No 100vh) ==================== */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--hanam-ivory);
+  color: var(--hanam-walnut);
+  font-family: var(--hanam-font-sans);
+  font-size: 13px;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button {
+  font-family: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--hanam-gold);
+  outline-offset: 1px;
+}
+
+/* ==================== Compact Editorial Header ==================== */
+.hanam-header {
+  position: relative;
+  z-index: 1000;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  width: 100%;
+  padding: 7px 14px;
+  background: linear-gradient(180deg, var(--hanam-ivory-pure) 0%, var(--hanam-ivory) 62%, var(--hanam-cream) 100%);
+  border-top: 2px solid var(--hanam-gold);
+  border-bottom: 1px solid var(--hanam-border);
+  box-shadow: 0 2px 10px rgba(57, 37, 27, 0.08);
+  overflow-x: clip;
+}
+
+.hanam-brand {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.hanam-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.hanam-title {
+  margin: 0;
+  font-family: var(--hanam-font-serif);
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  color: var(--hanam-walnut);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.hanam-notice-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 1.5px 6px;
+  border-radius: 3px;
+  background: var(--hanam-gold-soft);
+  border: 1px solid var(--hanam-gold-border);
+  color: var(--hanam-gold-deep);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hanam-caption {
+  margin: 0;
+  font-size: 10.8px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--hanam-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==================== Header Controls Toolbar ==================== */
+.hanam-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.hanam-action-segment,
+.hanam-map-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.hanam-toolbar-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--hanam-border);
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+/* Lot List Toggle Button (#lot-toggle) */
+.hanam-lot-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: var(--ctrl-h);
+  padding: 0 10px;
+  border: 1px solid var(--hanam-border);
+  border-radius: 5px;
+  background: var(--hanam-ivory-pure);
+  color: var(--hanam-walnut);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.hanam-lot-btn .hanam-btn-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  color: var(--hanam-gold);
+  pointer-events: none;
+  transition: color 0.14s ease;
+}
+
+.hanam-lot-btn:hover {
+  background: var(--hanam-cream-hover);
+  border-color: var(--hanam-gold);
+  color: var(--hanam-walnut-deep);
+}
+
+.hanam-lot-btn[aria-expanded="true"],
+.hanam-lot-btn.active {
+  background: var(--hanam-walnut);
+  border-color: var(--hanam-walnut);
+  color: var(--hanam-ivory);
+  box-shadow: inset 0 -2px 0 var(--hanam-gold);
+}
+
+.hanam-lot-btn[aria-expanded="true"] .hanam-btn-icon,
+.hanam-lot-btn.active .hanam-btn-icon {
+  color: var(--hanam-gold-light);
+}
+
+/* Segmented Control Trays */
+.hanam-view-group,
+.view-toggle,
+.basemap-toggle,
+.globe-options {
+  display: inline-flex;
+  align-items: stretch;
+  height: var(--ctrl-h);
+  background: var(--hanam-cream);
+  border: 1px solid var(--hanam-border);
+  border-radius: 5px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.hanam-view-group .seg-btn,
+.view-toggle .mode-btn,
+.view-toggle #street-toggle,
+.basemap-toggle .basemap-btn,
+.globe-options button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 100%;
+  min-height: 0;
+  padding: 0 10px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--hanam-ink-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease;
+}
+
+.hanam-view-group .seg-btn + .seg-btn,
+.view-toggle button + button,
+.basemap-toggle .basemap-btn + .basemap-btn,
+.globe-options button + button {
+  border-left: 1px solid var(--hanam-border-soft);
+}
+
+.hanam-view-group .seg-btn:hover:not(.active):not([aria-pressed="true"]),
+.view-toggle .mode-btn:hover:not(.active):not([aria-pressed="true"]):not(.sv-active),
+.basemap-toggle .basemap-btn:hover:not(.active):not([aria-pressed="true"]),
+.globe-options button:hover:not(:disabled):not(.active):not([aria-pressed="true"]) {
+  background: var(--hanam-cream-hover);
+  color: var(--hanam-walnut);
+}
+
+/* Ensure street-view.js injected #street-toggle inherits exact height and gold accent */
+html[data-theme="apart"] .view-toggle .sv-toggle-btn {
+  height: 100%;
+  min-height: 0;
+  padding: 0 9px;
+  border-left: 1px solid var(--hanam-border-soft);
+  color: var(--hanam-ink-soft);
+}
+
+html[data-theme="apart"] .view-toggle .sv-toggle-btn .sv-toggle-icon {
+  color: var(--hanam-gold-deep);
+}
+
+.hanam-view-group .seg-btn.active,
+.hanam-view-group .seg-btn[aria-pressed="true"],
+.view-toggle .mode-btn.active,
+.view-toggle .mode-btn[aria-pressed="true"],
+html[data-theme="apart"] .view-toggle .sv-toggle-btn[aria-pressed="true"],
+html[data-theme="apart"] .view-toggle .sv-toggle-btn.sv-active,
+.basemap-toggle .basemap-btn.active,
+.basemap-toggle .basemap-btn[aria-pressed="true"],
+.globe-options button.active,
+.globe-options button[aria-pressed="true"] {
+  background: var(--hanam-walnut);
+  color: var(--hanam-ivory);
+  box-shadow: inset 0 -2px 0 var(--hanam-gold);
+}
+
+html[data-theme="apart"] .view-toggle .sv-toggle-btn[aria-pressed="true"] .sv-toggle-icon,
+html[data-theme="apart"] .view-toggle .sv-toggle-btn.sv-active .sv-toggle-icon {
+  color: var(--hanam-gold-light);
+}
+
+.hanam-view-group button:focus-visible,
+.view-toggle button:focus-visible,
+.basemap-toggle button:focus-visible,
+.globe-options button:focus-visible {
+  outline: 2px solid var(--hanam-gold);
+  outline-offset: -2px;
+}
+
+/* 3D Globe Options (.globe-options injected after .view-toggle by map-controls.js) */
+.globe-options {
+  display: none;
+}
+
+.globe-options button:disabled,
+.globe-options button[aria-disabled="true"] {
+  opacity: 0.44;
+  cursor: not-allowed;
+}
+
+body.mode-3d .basemap-toggle {
+  display: none !important;
+}
+
+body.mode-3d .globe-options {
+  display: inline-flex;
+}
+
+/* ==================== Workspace Canvas & Mode Switching ==================== */
+#workspace {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: #ece3d2;
+}
+
+#map,
+#cesium-container {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#map {
+  z-index: 1;
+  background: #ede4d4;
+  visibility: visible;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+#cesium-container {
+  display: none;
+  z-index: 5;
+  background: #1a1410;
+}
+
+#cesium-container canvas {
+  touch-action: none;
+}
+
+body.mode-3d #cesium-container,
+#cesium-container.active {
+  display: block;
+}
+
+body.mode-3d #map {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ==================== Status Banners (#map-status & #base-status) ==================== */
+.hanam-status-stack {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 650;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: min(460px, calc(100% - 96px));
+  pointer-events: none;
+}
+
+.hanam-status {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(250, 244, 233, 0.96);
+  border: 1px solid var(--hanam-gold-border);
+  color: var(--hanam-walnut);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  word-break: keep-all;
+  box-shadow: var(--hanam-shadow-md);
+}
+
+.hanam-status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hanam-gold);
+  flex-shrink: 0;
+}
+
+.hanam-status--base {
+  background: rgba(251, 242, 226, 0.97);
+  border-color: rgba(193, 139, 77, 0.62);
+  color: #6e4112;
+}
+
+.hanam-status[hidden],
+.hanam-status.hidden,
+.hanam-status:empty {
+  display: none !important;
+}
+
+/* ==================== Over-Map Summary Bar (Bottom Left, Non-Interactive) ==================== */
+.hanam-summary {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 420;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 210px);
+  padding: 6px 12px 6px 10px;
+  border-radius: 6px;
+  background: rgba(250, 244, 233, 0.93);
+  border: 1px solid var(--hanam-border);
+  border-left: 3px solid var(--hanam-gold);
+  box-shadow: 0 6px 18px rgba(40, 24, 17, 0.16);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--hanam-walnut);
+  font-size: 12px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+}
+
+.hanam-summary-item {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hanam-summary-total {
+  font-weight: 700;
+  color: var(--hanam-walnut);
+}
+
+.hanam-summary-area {
+  font-weight: 600;
+  color: var(--hanam-ink-soft);
+}
+
+.hanam-summary-sep {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--hanam-gold);
+  flex-shrink: 0;
+}
+
+.hanam-summary:has(#lot-total:empty):has(#lot-area:empty),
+.hanam-summary .hanam-summary-item:empty,
+.hanam-summary:has(#lot-total:empty) .hanam-summary-sep,
+.hanam-summary:has(#lot-area:empty) .hanam-summary-sep {
+  display: none;
+}
+
+/* Keep summary clear of Cesium bottom-left credits in 3D mode */
+body.mode-3d .hanam-summary {
+  bottom: 42px;
+}
+
+/* Hide summary bar during Street View picking */
+body.sv-picking .hanam-summary {
+  display: none !important;
+}
+
+/* ==================== Leaflet Controls: Modest Zoom Top-Right & Credits ==================== */
+#map .leaflet-top.leaflet-right {
+  top: 10px;
+  right: 10px;
+}
+
+/* Safeguard: keep zoom at top-right even if initialized with default topleft */
+#map .leaflet-top.leaflet-left:has(> .leaflet-control-zoom) {
+  left: auto;
+  right: 10px;
+  top: 10px;
+}
+
+#map .leaflet-control-zoom {
+  margin: 0 !important;
+  border: 1px solid var(--hanam-border) !important;
+  border-radius: 6px !important;
+  overflow: hidden;
+  box-shadow: var(--hanam-shadow-sm) !important;
+}
+
+#map .leaflet-control-zoom a {
+  width: 28px !important;
+  height: 28px !important;
+  line-height: 27px !important;
+  font-size: 15px !important;
+  font-weight: 600;
+  background: rgba(250, 244, 233, 0.96) !important;
+  color: var(--hanam-walnut) !important;
+  border: none !important;
+  border-bottom: 1px solid var(--hanam-border-soft) !important;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+#map .leaflet-control-zoom a:last-child {
+  border-bottom: none !important;
+}
+
+#map .leaflet-control-zoom a:hover {
+  background: var(--hanam-walnut) !important;
+  color: var(--hanam-ivory) !important;
+}
+
+#map .leaflet-control-zoom a.leaflet-disabled {
+  background: var(--hanam-cream) !important;
+  color: var(--hanam-muted) !important;
+  opacity: 0.55;
+}
+
+#map .leaflet-control-attribution {
+  display: block;
+  max-width: calc(100vw - 24px);
+  padding: 2px 7px;
+  background: rgba(250, 244, 233, 0.88) !important;
+  color: var(--hanam-muted) !important;
+  border-top: 1px solid var(--hanam-border-soft);
+  border-left: 1px solid var(--hanam-border-soft);
+  border-top-left-radius: 4px;
+  font-family: var(--hanam-font-sans);
+  font-size: 10px !important;
+  line-height: 1.35;
+  white-space: normal;
+  z-index: 450;
+}
+
+#map .leaflet-control-attribution a {
+  color: var(--hanam-gold-deep) !important;
+  text-decoration: none;
+}
+
+#map .leaflet-control-attribution a:hover {
+  text-decoration: underline;
+}
+
+/* ==================== Cesium Credits Preservation ==================== */
+#cesium-container .cesium-viewer-bottom {
+  background: rgba(40, 24, 17, 0.62);
+  color: var(--hanam-ivory);
+  border-top-right-radius: 4px;
+  padding: 1px 6px;
+}
+
+#cesium-container .cesium-widget-credits,
+#cesium-container .cesium-widget-credits a {
+  color: var(--hanam-ivory);
+}
+
+body.google-imagery #cesium-source-credit {
+  display: none !important;
+}
+
+/* ==================== Leaflet Parcel DivIcon (.hanam-lot-label) ==================== */
+.leaflet-marker-icon.hanam-lot-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  background: transparent;
+  border: none;
+  pointer-events: none;
+}
+
+/* Direct-text divIcon variant (no nested element) */
+.leaflet-marker-icon.hanam-lot-label:not(:has(> *)) {
+  width: max-content !important;
+  height: auto !important;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(57, 37, 27, 0.9);
+  border: 1px solid rgba(193, 139, 77, 0.78);
+  color: var(--hanam-ivory);
+  font-family: var(--hanam-font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(24, 14, 9, 0.65);
+  box-shadow: 0 2px 6px rgba(28, 17, 11, 0.42);
+}
+
+/* Nested-element divIcon variant (works for iconSize [0, 0], fixed, or null) */
+.leaflet-marker-icon.hanam-lot-label > span,
+.leaflet-marker-icon.hanam-lot-label > div {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(57, 37, 27, 0.9);
+  border: 1px solid rgba(193, 139, 77, 0.78);
+  color: var(--hanam-ivory);
+  font-family: var(--hanam-font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(24, 14, 9, 0.65);
+  box-shadow: 0 2px 6px rgba(28, 17, 11, 0.42);
+}
+
+/* ==================== Leaflet Popup (.hanam-popup) ==================== */
+.hanam-popup .leaflet-popup-content-wrapper {
+  background: var(--hanam-ivory);
+  color: var(--hanam-walnut);
+  border: 1px solid var(--hanam-border);
+  border-top: 2px solid var(--hanam-gold);
+  border-radius: 8px;
+  box-shadow: 0 12px 30px rgba(40, 24, 17, 0.24), 0 2px 6px rgba(40, 24, 17, 0.1);
+  padding: 0;
+  overflow: hidden;
+}
+
+.hanam-popup .leaflet-popup-tip {
+  background: var(--hanam-ivory);
+  border: 1px solid var(--hanam-border);
+  box-shadow: 0 4px 10px rgba(40, 24, 17, 0.14);
+}
+
+.hanam-popup .leaflet-popup-content {
+  margin: 11px 14px 12px;
+  min-width: 172px;
+  font-family: var(--hanam-font-sans);
+  font-size: 12.2px;
+  line-height: 1.5;
+  color: var(--hanam-walnut);
+  font-variant-numeric: tabular-nums;
+}
+
+.hanam-popup .leaflet-popup-close-button {
+  top: 7px !important;
+  right: 7px !important;
+  width: 22px !important;
+  height: 22px !important;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--hanam-muted) !important;
+  font-size: 16px !important;
+  line-height: 1 !important;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.hanam-popup .leaflet-popup-close-button:hover {
+  background: var(--hanam-cream-hover);
+  color: var(--hanam-walnut-deep) !important;
+}
+
+.hanam-popup h3,
+.hanam-popup h4,
+.hanam-popup .hanam-popup-title,
+.hanam-popup .popup-title {
+  margin: 0 0 7px;
+  padding: 0 18px 6px 0;
+  border-bottom: 1px solid var(--hanam-border-soft);
+  font-family: var(--hanam-font-serif);
+  font-size: 13.8px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--hanam-walnut-deep);
+}
+
+.hanam-popup p {
+  margin: 4px 0;
+  color: var(--hanam-ink-soft);
+}
+
+.hanam-popup dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 10px;
+}
+
+.hanam-popup dt {
+  color: var(--hanam-muted);
+  font-weight: 600;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.hanam-popup dd {
+  margin: 0;
+  color: var(--hanam-walnut);
+  font-weight: 600;
+  text-align: right;
+}
+
+.hanam-popup .hanam-popup-row,
+.hanam-popup .popup-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2.5px 0;
+  border-bottom: 1px solid rgba(226, 212, 190, 0.55);
+}
+
+.hanam-popup .hanam-popup-row:last-child,
+.hanam-popup .popup-row:last-child {
+  border-bottom: none;
+}
+
+.hanam-popup .hanam-popup-row strong,
+.hanam-popup .popup-row strong {
+  color: var(--hanam-muted);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.hanam-popup .hanam-popup-meta,
+.hanam-popup small {
+  display: block;
+  margin-top: 6px;
+  color: var(--hanam-muted);
+  font-size: 10.8px;
+  line-height: 1.4;
+}
+
+.hanam-popup a {
+  color: var(--hanam-gold-deep);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ==================== Responsive: Medium Desktop / Tablet (<= 1120px) ==================== */
+@media (max-width: 1120px) {
+  .hanam-header {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    padding: 6px 12px;
+  }
+
+  .hanam-brand {
+    flex: 1 1 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .hanam-caption {
+    text-align: right;
+    flex-shrink: 1;
+    max-width: 48%;
+  }
+
+  .hanam-toolbar {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+  .hanam-toolbar-divider {
+    display: none;
+  }
+}
+
+/* ==================== Responsive: Mobile & Narrow Viewports (<= 768px) ==================== */
+@media (max-width: 768px) {
+  html[data-theme="apart"] {
+    --ctrl-h: 28px;
+  }
+
+  .hanam-header {
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    padding: 6px 10px;
+    gap: 5px;
+  }
+
+  .hanam-brand {
+    flex: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1px;
+  }
+
+  .hanam-title {
+    font-size: 13.5px;
+  }
+
+  .hanam-caption {
+    max-width: 100%;
+    text-align: left;
+    font-size: 10.2px;
+  }
+
+  .hanam-toolbar {
+    flex: none;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 5px;
+    width: 100%;
+  }
+
+  .hanam-action-segment,
+  .hanam-map-controls {
+    flex: 1 1 100%;
+    justify-content: space-between;
+    gap: 5px;
+  }
+
+  .hanam-view-group {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .hanam-view-group .seg-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 7px;
+  }
+
+  .basemap-toggle,
+  body.mode-3d .globe-options {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .basemap-toggle .basemap-btn,
+  .globe-options button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 7px;
+  }
+
+  .view-toggle .mode-btn,
+  html[data-theme="apart"] .view-toggle .sv-toggle-btn {
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  #map .leaflet-control-zoom a {
+    width: 30px !important;
+    height: 30px !important;
+    line-height: 29px !important;
+  }
+
+  #cesium-container #cesium-source-credit {
+    max-width: 58vw;
+    font-size: 9.5px !important;
+    padding: 3px 7px !important;
+  }
+}
+
+/* ==================== Responsive: Narrow Phones (<= 640px) ==================== */
+@media (max-width: 640px) {
+  .hanam-summary {
+    left: 10px;
+    bottom: 28px;
+    max-width: calc(100% - 20px);
+    padding: 5px 10px 5px 9px;
+    font-size: 11.2px;
+    gap: 6px;
+  }
+
+  body.mode-3d .hanam-summary {
+    bottom: 46px;
+  }
+
+  .hanam-status-stack {
+    top: 8px;
+    left: 10px;
+    right: 48px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    align-items: flex-start;
+  }
+
+  /* Keep Street View chip clear of top-right zoom controls on mobile */
+  html[data-site="hanam"] .sv-chip {
+    left: 10px;
+    right: 48px;
+  }
+}
+
+/* ==================== Responsive: Ultra-Compact Mobile (320px–380px) ==================== */
+@media (max-width: 380px) {
+  .hanam-header {
+    padding: 5px 6px;
+    gap: 4px;
+  }
+
+  .hanam-title-row {
+    gap: 5px;
+  }
+
+  .hanam-title {
+    font-size: 12.5px;
+  }
+
+  .hanam-notice-badge {
+    font-size: 9.5px;
+    padding: 1px 4px;
+  }
+
+  .hanam-caption {
+    font-size: 9.8px;
+  }
+
+  .hanam-action-segment,
+  .hanam-map-controls {
+    gap: 4px;
+  }
+
+  .hanam-lot-btn {
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 10.8px;
+  }
+
+  .hanam-lot-btn .hanam-btn-icon {
+    width: 11px;
+    height: 11px;
+  }
+
+  .hanam-view-group .seg-btn {
+    padding: 0 5px;
+    font-size: 10.8px;
+  }
+
+  .view-toggle .mode-btn,
+  html[data-theme="apart"] .view-toggle .sv-toggle-btn {
+    padding: 0 6px;
+    font-size: 10.5px;
+  }
+
+  .basemap-toggle .basemap-btn,
+  .globe-options button {
+    padding: 0 5px;
+    font-size: 10.5px;
+  }
+
+  .hanam-summary {
+    left: 8px;
+    bottom: 32px;
+    padding: 4px 8px;
+    font-size: 10.8px;
+  }
+}
+
+/* ==================== Responsive: Small Landscape / Compact Embeds ==================== */
+@media (max-height: 500px) {
+  html[data-theme="apart"] {
+    --ctrl-h: 26px;
+  }
+
+  .hanam-header {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 10px;
+    gap: 4px 8px;
+  }
+
+  .hanam-brand {
+    flex: 0 1 auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .hanam-title {
+    font-size: 12.5px;
+  }
+
+  .hanam-caption {
+    display: none;
+  }
+
+  .hanam-toolbar {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px 6px;
+    width: auto;
+  }
+
+  .hanam-action-segment,
+  .hanam-map-controls {
+    flex: 0 1 auto;
+    max-width: 100%;
+    gap: 4px;
+  }
+
+  .hanam-view-group,
+  .basemap-toggle,
+  body.mode-3d .globe-options {
+    flex: 0 0 auto;
+  }
+
+  .hanam-view-group .seg-btn,
+  .basemap-toggle .basemap-btn,
+  .globe-options button {
+    flex: 0 0 auto;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  .hanam-lot-btn,
+  .view-toggle .mode-btn,
+  html[data-theme="apart"] .view-toggle .sv-toggle-btn {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  .hanam-summary {
+    left: 8px;
+    bottom: 8px;
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+
+  body.mode-3d .hanam-summary {
+    bottom: 36px;
+  }
+}
+
+@media (max-width: 640px) and (max-height: 500px) {
+  .hanam-summary {
+    bottom: 24px;
+  }
+
+  body.mode-3d .hanam-summary {
+    bottom: 40px;
+  }
+}
+
+/* ==================== Reduced Motion ==================== */
+@media (prefers-reduced-motion: reduce) {
+  .hanam-lot-btn,
+  .hanam-lot-btn .hanam-btn-icon,
+  .hanam-view-group .seg-btn,
+  .view-toggle .mode-btn,
+  .basemap-toggle .basemap-btn,
+  .globe-options button,
+  #map .leaflet-control-zoom a,
+  .hanam-popup .leaflet-popup-close-button {
+    transition: none !important;
+  }
+}
+
+.hanam-notice-badge{text-decoration:none}
+.parcel-switches{position:absolute;z-index:405;left:14px;top:12px;display:flex;gap:9px;flex-wrap:wrap;max-width:calc(100% - 63px)}
+.parcel-switches>div{display:flex;align-items:stretch;overflow:hidden;border:1px solid #e5d1b0;border-radius:5px;box-shadow:0 2px 10px #25170840;background:#fffaf1}
+.parcel-switches button{font:600 12px/1.25 var(--hanam-font-sans);letter-spacing:-.025em;border:0;cursor:pointer;color:#432a18;background:transparent;padding:9px 13px}
+.parcel-switches button:enabled:hover{background:#f0e6d3}
+.parcel-switches button[aria-pressed="true"]:enabled{background:#39251b;color:#ffe1a7}
+.parcel-switches button:focus-visible{outline:2px solid #d4872d;outline-offset:-3px}
+.parcel-switches button[aria-busy]{cursor:wait;background:#f3d8b0}
+.parcel-switches button:disabled{opacity:.52;cursor:default}
+.hanam-popup section{font:500 13px/1.65 var(--hanam-font-sans);color:#432a18}
+.hanam-popup strong{font-size:15px}
+.hanam-popup small{display:block;color:#8c5421;border-bottom:1px solid #dec9ae;margin-bottom:6px;padding-bottom:5px}
+.hanam-popup button{border:none;padding:10px 12px;width:100%;background:#39251b;color:#fff6e9;cursor:pointer;margin-top:8px;font-weight:600}
+.hanam-lot-label .unpicked{opacity:.67}
+#workspace:has(#lot-panel:not([hidden])) :is(.parcel-switches,.hanam-summary),body.sv-picking .parcel-switches{display:none}
+#workspace:has(#lot-panel:not([hidden])) .hanam-status-stack{left:50%;right:12px;transform:none}
+@media(max-width:600px){
+  .parcel-switches{left:8px;top:9px;gap:5px}
+  .parcel-switches button{font-size:11px;padding:9px 8px}
+  #workspace .hanam-summary{max-width:calc(100% - 20px);bottom:32px;left:8px;padding:6px 8px;font-size:11px}
+  #map .leaflet-control-attribution{max-width:96vw;line-height:1.2;font-size:9px;white-space:normal}
+  body.mode-3d #workspace .hanam-summary{bottom:47px}
+}
+@media(max-width:365px){.parcel-switches button{padding:9px 5px;font-size:10px}}
+@media(max-height:390px){.parcel-switches{top:6px}.parcel-switches button{padding:6px 9px}.hanam-summary{font-size:10px}}
+
+@media(max-width:768px){
+  #lot-panel .hlp-sheet-handle,#lot-panel .hlp-eyebrow{display:none}
+  #lot-panel .hlp-body{padding:8px 10px;gap:6px}
+  #lot-panel .hlp-header{padding-block:4px}
+  #lot-panel .hlp-header h2{font-size:16px}
+  body.mode-3d #workspace .hanam-summary{top:57px;bottom:auto}
+}
+@media(max-width:365px){
+  body.mode-3d #workspace .hanam-summary{top:82px}
+}
+@media(max-height:410px){
+  body.mode-3d #workspace .hanam-summary{top:46px;bottom:auto}
+}
+#land-theme{background:#fffaf1;color:#382617;border:1px solid #cfbc9f;box-shadow:0 2px 8px #25170833;cursor:pointer;border-radius:5px;font-size:12px;padding:0 6px;font-weight:700;min-height:32px;max-width:148px}
+#planning-legend{position:absolute;z-index:390;bottom:53px;left:13px;max-width:min(420px,calc(100% - 20px));border:1px solid #cfbc9f;border-radius:6px;font-size:12px;padding:9px 12px;line-height:1.5;background:#fffaf1f5;color:#39251b;box-shadow:0 3px 12px #1e15122a}
+#planning-legend>div{display:flex;gap:4px 12px;flex-wrap:wrap;margin-top:6px}
+#planning-legend summary{cursor:pointer;font-weight:700}
+#planning-legend span{display:flex;gap:4px;align-items:center}
+#planning-legend i{display:inline-block;width:12px;height:12px;border:1px solid #35221850;border-radius:2px}
+#planning-legend:empty,body.mode-3d :is(#planning-legend,#land-theme),body.sv-picking #planning-legend,#workspace:has(#lot-panel:not([hidden])) #planning-legend{display:none}
+.hanam-popup .lot-data{background:#f3e6d4;padding:7px;margin-top:5px;font-size:12px}
+.hanam-popup .lot-data button{background:#855121;padding:7px 9px;font-size:12px}
+@media(max-width:600px){
+ .parcel-switches {max-width:calc(100% - 55px)}
+ #land-theme{font-size:11px;width:75px;min-height:30px;padding:0 4px}
+ #planning-legend{bottom:68px;left:8px;font-size:11px;padding:6px 9px}
+}
+@media(max-width:380px){
+ .parcel-switches button{padding-inline:5px;font-size:10px}
+ #land-theme{width:65px}
+}
+@media(max-height:390px){#planning-legend{bottom:34px;font-size:10px;max-height:70px;overflow:auto}}

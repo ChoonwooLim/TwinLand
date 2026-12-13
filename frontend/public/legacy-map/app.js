@@ -43,7 +43,7 @@ const VWORLD_EXCLUSIVE_BASEMAPS = new Set(['satellite', 'base']);
 const BASEMAP_LABELS = {
   esri: 'Esri 위성',
   osm: 'OSM',
-  terrain: 'Esri 지형',
+  terrain: 'OpenTopoMap 지형',
   satellite: 'VWorld 위성',
   base: 'VWorld 일반',
 };
@@ -764,13 +764,12 @@ function startMap() {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }
   );
-  // 3) Esri World Topo — 지형 + 행정경계
-  const esriTopo = L.tileLayer(
-    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+  // OpenTopoMap has contour coverage here where the former Esri layer returned gray placeholders.
+  const topo = L.tileLayer(
+    'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
     {
-      maxZoom: 19,
-      maxNativeZoom: 18,
-      attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, Intermap, USGS, METI/NASA',
+      maxZoom: 19, maxNativeZoom: 17,
+      attribution: 'Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, SRTM | <a href="https://opentopomap.org">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA</a>)',
     }
   );
   // 4) VWorld 위성 + 하이브리드 (동일 출처 무자격 프록시)
@@ -797,14 +796,14 @@ function startMap() {
   baseLayers = {
     esri: esriImagery,
     osm,
-    terrain: esriTopo,
+    terrain: topo,
     satellite: L.layerGroup([satellite, satelliteHybrid]),
     base,
   };
   basePrimaryTileLayers = {
     esri: esriImagery,
     osm,
-    terrain: esriTopo,
+    terrain: topo,
     satellite,
     base,
   };

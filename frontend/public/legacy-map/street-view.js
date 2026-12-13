@@ -34,13 +34,6 @@
       roadKo: '덕풍북로',
       roadEn: 'Deokpungbuk-ro',
     },
-    yeoju: {
-      site: 'yeoju',
-      lat: 37.402032,
-      lng: 127.65558,
-      roadKo: '상교3길',
-      roadEn: 'Sanggyo 3-gil',
-    },
   };
 
   var STRINGS = {
@@ -210,35 +203,12 @@
     if (window.TwinlandMapShell && typeof window.TwinlandMapShell.getSite === 'function') {
       try {
         var shellSite = String(window.TwinlandMapShell.getSite() || '').trim().toLowerCase();
-        if (shellSite === 'hanam' || shellSite === 'yeoju') return shellSite;
+        if (shellSite) return shellSite;
       } catch (_) {}
     }
     var attr = (document.documentElement && document.documentElement.getAttribute('data-site')) || '';
     var norm = String(attr).trim().toLowerCase();
-    return (norm === 'hanam' || norm === 'yeoju') ? norm : '';
-  }
-
-  function isActualYeojuProject() {
-    // Verify we are in the actual Yeoju Sanggyo-ri project, not a custom/blank user project
-    if (Array.isArray(window.PARCELS)) {
-      if (window.PARCELS.length === 0) return false;
-      var prefix = String(window.ADDRESS_PREFIX || '').trim();
-      if (prefix && prefix.indexOf('여주') === -1) return false;
-      var hasSanggyo = false;
-      for (var i = 0; i < window.PARCELS.length; i++) {
-        var loc = String((window.PARCELS[i] && window.PARCELS[i].location) || '').trim();
-        if (loc.indexOf('상교') !== -1) {
-          hasSanggyo = true;
-          break;
-        }
-      }
-      if (!hasSanggyo) return false;
-      return true;
-    }
-    if (typeof window.ADDRESS_PREFIX === 'string' && window.ADDRESS_PREFIX.trim()) {
-      return window.ADDRESS_PREFIX.indexOf('여주') !== -1;
-    }
-    return true;
+    return norm;
   }
 
   function getCurrentSiteRoadPreset() {
@@ -246,10 +216,7 @@
     if (site === 'hanam') {
       return NEARBY_ROADS.hanam;
     }
-    if (site === 'yeoju' && isActualYeojuProject()) {
-      return NEARBY_ROADS.yeoju;
-    }
-    return null;
+    return typeof window.TwinlandProjectRoad === 'function' ? window.TwinlandProjectRoad(site) : null;
   }
 
   function getRoadDisplayName(preset) {

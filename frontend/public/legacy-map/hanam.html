@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ko" data-lang="ko" data-theme="apart" data-site="hanam">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>하남 덕풍동 · 온천2지구 지도</title>
+
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search || '');
+      var raw = (params.get('lang') || '').trim().toLowerCase();
+      var lang = (raw === 'en' || raw.indexOf('en-') === 0) ? 'en' : 'ko';
+      var html = document.documentElement;
+      html.lang = lang;
+      html.dataset.lang = lang;
+      if (lang === 'en') {
+        document.title = 'Hanam Deokpung-dong · Oncheon 2 Map';
+      }
+    })();
+  </script>
+
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="street-view.css" />
+  <link rel="stylesheet" href="hanam-lots.css" />
+  <link rel="stylesheet" href="hanam.css" />
+</head>
+<body>
+  <header class="hanam-header">
+    <div class="hanam-brand">
+      <div class="hanam-title-row">
+        <h1 class="hanam-title" data-en="Hanam Deokpung-dong · Oncheon 2">하남 덕풍동 · 온천2지구</h1>
+        <a href="https://www.hanam.go.kr/www/selectBbsNttView.do?bbsNo=79&amp;key=3211&amp;nttNo=80897" rel="noopener" target="_blank"
+          class="hanam-notice-badge"
+          data-en="Notice No. 2021-135"
+          title="하남시 고시 제2021-135호 기준 도면 대조용 제안 오버레이 (공식 측량 아님)"
+          data-title-en="Proposal overlay based on Hanam Public Notice No. 2021-135 (not an official survey)"
+        >제2021-135호 ↗</a>
+      </div>
+      <p
+        class="hanam-caption"
+        data-en="Hanam Notice Overlay · Reference Review Only (Not Official Survey)"
+        title="하남시 고시 제2021-135호 고시도 대조 및 검토용 제안 오버레이이며 공식 측량 도면이 아닙니다."
+        data-title-en="Proposal overlay for comparing against Hanam Public Notice No. 2021-135; not an official cadastral survey."
+      >하남시 고시도 대조 · 검토용</p>
+    </div>
+
+    <div class="hanam-toolbar" role="toolbar" aria-label="지도 제어 도구" data-aria-label-en="Map controls">
+      <div class="hanam-action-segment">
+        <button
+          id="lot-toggle"
+          class="hanam-lot-btn"
+          type="button"
+          aria-expanded="false"
+          aria-controls="lot-panel"
+          title="지번 목록 패널 열기/닫기"
+          data-title-en="Toggle parcel list panel"
+        >
+          <svg class="hanam-btn-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="5.5" y1="4" x2="13.5" y2="4"></line>
+            <line x1="5.5" y1="8" x2="13.5" y2="8"></line>
+            <line x1="5.5" y1="12" x2="13.5" y2="12"></line>
+            <circle cx="2.7" cy="4" r="0.8" fill="currentColor" stroke="none"></circle>
+            <circle cx="2.7" cy="8" r="0.8" fill="currentColor" stroke="none"></circle>
+            <circle cx="2.7" cy="12" r="0.8" fill="currentColor" stroke="none"></circle>
+          </svg>
+          <span data-en="Lot List">지번 목록</span>
+        </button>
+
+        <div class="hanam-view-group" role="group" aria-label="영역 표시 방식" data-aria-label-en="Overlay display mode">
+          <button
+            class="seg-btn active"
+            type="button"
+            data-view="union"
+            aria-pressed="true"
+            title="선택 필지 통합 외곽 영역 보기"
+            data-title-en="Show merged union boundary of selected parcels"
+          >
+            <span data-en="Union">통합 영역</span>
+          </button>
+          <button
+            class="seg-btn"
+            type="button"
+            data-view="lots"
+            aria-pressed="false"
+            title="필지별 개별 경계 및 지번 보기"
+            data-title-en="Show individual parcel boundaries and numbers"
+          >
+            <span data-en="By Lot">지번별</span>
+          </button>
+          <button
+            class="seg-btn"
+            type="button"
+            data-view="plan"
+            aria-pressed="false"
+            title="2026.11.09 계획선과 가상 대지 보기"
+            data-title-en="View the 2026.11.09 plan and virtual site pads"
+          >
+            <span data-en="Plan">설계안</span>
+          </button>
+        </div>
+      </div>
+
+      <span class="hanam-toolbar-divider" aria-hidden="true"></span>
+
+      <div class="hanam-map-controls">
+        <div class="view-toggle" role="group" aria-label="2D/3D 및 거리뷰 전환" data-aria-label-en="2D, 3D, and Street View">
+          <button
+            id="mode-2d"
+            class="mode-btn active"
+            type="button"
+            aria-pressed="true"
+            title="2D 평면 지도 보기"
+            data-title-en="Switch to 2D flat map"
+          >2D</button>
+          <button
+            id="mode-3d"
+            class="mode-btn"
+            type="button"
+            aria-pressed="false"
+            title="3D 입체 지구본 보기"
+            data-title-en="Switch to 3D globe view"
+          >3D</button>
+        </div>
+
+        <div class="basemap-toggle" role="group" aria-label="배경 지도 전환" data-aria-label-en="Basemap layer">
+          <button
+            class="basemap-btn active"
+            type="button"
+            data-basemap="esri"
+            aria-pressed="true"
+            title="Esri 고해상도 위성 지도"
+            data-title-en="Esri World Imagery (Satellite)"
+          >
+            <span data-en="Satellite">위성</span>
+          </button>
+          <button
+            class="basemap-btn"
+            type="button"
+            data-basemap="terrain"
+            aria-pressed="false"
+            title="OpenTopoMap 지형도"
+            data-title-en="OpenTopoMap Terrain"
+          >
+            <span data-en="Terrain">지형</span>
+          </button>
+          <button
+            class="basemap-btn"
+            type="button"
+            data-basemap="osm"
+            aria-pressed="false"
+            title="OpenStreetMap 도로 지도"
+            data-title-en="OpenStreetMap Roads"
+          >
+            <span data-en="Roads">도로</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="workspace">
+    <div id="map"></div>
+    <div class="parcel-switches">
+      <div role="group" aria-label="지번 자료" data-aria-label-en="Parcel source">
+        <button type="button" data-source="notice" aria-pressed="true" data-en="2021 notice">고시도</button>
+        <button type="button" data-source="vworld" id="vworld" aria-pressed="false" data-en="VWorld">브이월드</button>
+      </div>
+      <div role="group" aria-label="통합 범위" data-aria-label-en="Parcel extent">
+        <button type="button" data-scope="inside" aria-pressed="true" data-en="In plan">계획선 안</button>
+        <button type="button" data-scope="full" aria-pressed="false" data-en="Full lots">필지 전체</button>
+      </div>
+      <select id="land-theme" aria-label="토지 정보 지도" data-aria-label-en="Planning layers">
+        <option value="" data-en="Layers">주제도</option>
+        <option value="zones" data-en="Zoning">용도지역</option>
+        <option value="districts" data-en="Planning districts">계획구역</option>
+        <option value="facilities" data-en="Urban facilities">도시계획시설</option>
+        <option value="buildings" data-en="Buildings">기존 건물</option>
+        <option value="price" data-en="Official land price">개별공시지가</option>
+        <option value="belt" data-en="Green belt">개발제한구역</option>
+        <option value="school" data-en="School zones">교육환경 보호구역</option>
+      </select>
+    </div>
+    <details id="planning-legend" open></details>
+    <div id="cesium-container"></div>
+    <aside id="lot-panel" class="hidden" hidden aria-hidden="true"></aside>
+
+    <div class="hanam-status-stack">
+      <div id="map-status" class="hanam-status" role="status" aria-live="polite" hidden></div>
+      <div id="base-status" class="hanam-status hanam-status--base" role="status" aria-live="polite" hidden></div>
+    </div>
+
+    <div class="hanam-summary" aria-live="polite" aria-atomic="true">
+      <span id="lot-total" class="hanam-summary-item hanam-summary-total"></span>
+      <span class="hanam-summary-sep" aria-hidden="true"></span>
+      <span id="lot-area" class="hanam-summary-item hanam-summary-area"></span>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      var html = document.documentElement;
+      var isEn = html.dataset.lang === 'en' || String(html.lang || '').toLowerCase().indexOf('en') === 0;
+      if (!isEn) return;
+      var nodes = document.querySelectorAll('[data-en], [data-title-en], [data-aria-label-en]');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (el.hasAttribute('data-en')) {
+          el.textContent = el.getAttribute('data-en');
+        }
+        if (el.hasAttribute('data-title-en')) {
+          el.setAttribute('title', el.getAttribute('data-title-en'));
+        }
+        if (el.hasAttribute('data-aria-label-en')) {
+          el.setAttribute('aria-label', el.getAttribute('data-aria-label-en'));
+        }
+      }
+    })();
+  </script>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="/api/vworld/config.js" onerror="console.warn('[hanam] /api/vworld/config.js unavailable')"></script>
+  <script src="vendor/polygon-clipping.umd.min.js"></script>
+  <script src="hanam-bases.js"></script>
+  <script src="hanam-globe.js"></script>
+  <script src="hanam-lots.js"></script>
+  <script src="map-controls.js"></script>
+  <script src="street-view.js"></script>
+  <script src="hanam.js"></script>
+</body>
+</html>

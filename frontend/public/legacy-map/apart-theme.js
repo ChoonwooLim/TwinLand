@@ -229,8 +229,8 @@
         en: ['Map', 'VWorld Base Map']
       },
       terrain: {
-        ko: ['지형', 'Esri World Topo (지형)'],
-        en: ['Topo', 'Esri World Topo']
+        ko: ['지형', 'OpenTopoMap (지형)'],
+        en: ['Topo', 'OpenTopoMap']
       },
       osm: {
         ko: ['도로', 'OpenStreetMap 도로 지도'],
